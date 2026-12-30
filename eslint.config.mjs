@@ -24,6 +24,7 @@ export default tseslint.config(
       '**/out/**',
       '**/coverage/**',
       '.dev-data/**',
+      '.worktrees/**',
       '.omc/**',
       '.claude/**',
       'docs/archive/**',
