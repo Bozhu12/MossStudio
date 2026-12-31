@@ -868,6 +868,8 @@ export { machineFixture, inventoryDevicesFor } from './machines'
 
 /** 漫画 fixtures, reachable from E2E specs as window.__mock.fixtures. */
 export * from './manga'
+/** 出片 fixtures, reachable from E2E specs as window.__mock.fixtures. */
+export * from './shoot'
 
 // ---------------------------------------------------------------------------
 // 导入模型

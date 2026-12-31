@@ -61,6 +61,8 @@ import {
 import { deleteCombination, listCombinations, saveCombination } from './services/modelCombinations'
 import { forgetBundle, modelImportState, relocateBundle, resumeModelImport, startModelImport } from './services/modelImport'
 import { deleteSeries, getSeries, listSeries, saveSeries, writeChapterPages } from './services/manga'
+import { deleteShootBatch, listShootBatches, saveShootBatch } from './services/shoot'
+import { fetchShootAsset, fetchShootAssetIndex } from './services/shootAssets'
 import { galleryDetail, listGallery, recordJobOutputs, revealInFolder, trashGalleryItem } from './services/gallery'
 import { copyPictureToClipboard, exportPictures, savePictureAs, startPictureDrag } from './services/pictureExport'
 import { activeJobInputPaths, cancelJob, getJob, getJobLogs, inputJob, listJobs, onJobCompleted } from './services/supervisor'
@@ -1015,6 +1017,19 @@ export function registerIpc(): void {
     deleteSeries(id)
     return true
   })
+
+  handle(Ipc.shootList, null, () => listShootBatches())
+
+  handle(Ipc.shootSave, schemas.shootSave, (input) => saveShootBatch(input))
+
+  handle(Ipc.shootDelete, schemas.shootDelete, ({ id }) => {
+    deleteShootBatch(id)
+    return true
+  })
+
+  handle(Ipc.shootAssetIndex, null, () => fetchShootAssetIndex())
+
+  handle(Ipc.shootAssetFetch, schemas.shootAssetFetch, (input) => fetchShootAsset(input))
 
   handle(Ipc.mangaExport, schemas.mangaExport, async (input, event) => {
     const owner = BrowserWindow.fromWebContents(event.sender)

@@ -94,6 +94,10 @@ export const paths = {
   cache: () => join(root(), 'cache'),
   sharedModelIndex: () => join(root(), 'cache', 'shared-models.json'),
   modelSourceDiscovery: () => join(root(), 'cache', 'model-source-discovery.json'),
+  /** Read-only 出片 asset thumbnails, LRU-evicted up to Settings.shootAssetCacheMb. */
+  shootAssetCache: () => join(root(), 'cache', 'shoot-assets'),
+  /** Last 出片 asset index copy with its ETag (kept outside the served cache folder). */
+  shootIndexCache: () => join(root(), 'cache', 'shoot-index.json'),
   mossinfer: () => engineRoot(),
   logs: () => join(root(), 'logs'),
   capabilityAudit: () => join(root(), 'logs', 'capabilities.jsonl'),

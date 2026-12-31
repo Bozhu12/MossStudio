@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { Events, Ipc } from '@shared/channels'
 import type { WebAccessInfo } from '@shared/backend'
-import type { IpcResult, JobRecord, OnboardingStatus, TrainingHost } from '@shared/types'
+import type { IpcResult, JobRecord, OnboardingStatus, ShootAssetFetchResult, ShootAssetIndexResponse, TrainingHost } from '@shared/types'
+import type { ShootBatch } from '@shared/shoot'
 import {
   ENGINE_JOBS_CHANNEL,
   SFT_BUNDLE_IDS,
@@ -11,6 +12,7 @@ import {
   jobFixture,
   scenario,
   settingsFixture,
+  shootBatchFixture,
   sshHostFixture,
   trainerVersionFixture,
   type ScenarioName,
@@ -291,6 +293,35 @@ describe('mock backend', () => {
     const backend = createMockBackend('ready')
     expect(await invoke(backend, Ipc.mossInferReleases)).toMatchObject({ ok: true, data: [{ tag: 'v2.1.1' }] })
     expect(await invoke(backend, Ipc.trainerAllVersions)).toMatchObject({ ok: true, data: [{ id: 'trainer-main' }] })
+    expect(backend.unhandled).toEqual([])
+  })
+
+  it('persists 出片 batches and answers the fake asset index and picture fetches', async () => {
+    const backend = createMockBackend('ready')
+    const { id: _id, createdAt: _createdAt, ...input } = shootBatchFixture()
+    const saved = await invoke<ShootBatch>(backend, Ipc.shootSave, input)
+    expect(saved.ok).toBe(true)
+    if (!saved.ok) return
+    expect(saved.data.id).toMatch(/^batch-/)
+    expect(await invoke<ShootBatch[]>(backend, Ipc.shootList)).toEqual({ ok: true, data: [saved.data] })
+    expect(await invoke<boolean>(backend, Ipc.shootDelete, { id: saved.data.id })).toEqual({ ok: true, data: true })
+    expect(await invoke<ShootBatch[]>(backend, Ipc.shootList)).toEqual({ ok: true, data: [] })
+
+    const index = await invoke<ShootAssetIndexResponse>(backend, Ipc.shootAssetIndex)
+    expect(index).toMatchObject({ ok: true, data: { stale: false, index: { allowedHosts: ['assets.shoot.test'] } } })
+    const thumb = await invoke<ShootAssetFetchResult>(backend, Ipc.shootAssetFetch, {
+      sourceId: 'anhao-portraits',
+      assetId: 'anhao-portrait-001',
+      projectId: 'project-1',
+    })
+    expect(thumb).toMatchObject({ ok: true, data: { kind: 'thumb', cached: true, width: 512, height: 512 } })
+    const full = await invoke<ShootAssetFetchResult>(backend, Ipc.shootAssetFetch, {
+      sourceId: 'anhao-portraits',
+      assetId: 'anhao-portrait-001',
+      projectId: 'project-1',
+      kind: 'full',
+    })
+    expect(full).toMatchObject({ ok: true, data: { kind: 'full', cached: false } })
     expect(backend.unhandled).toEqual([])
   })
 

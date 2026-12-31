@@ -325,33 +325,66 @@ export interface Settings {
 export interface ShootAssetIndex {
   version: number
   updatedAt: string
+  /** Hostnames the app may fetch thumbnails and full images from. Every item URL must use one of them. */
+  allowedHosts: string[]
   sources: ShootAssetIndexSource[]
+  items: ShootAssetIndexItem[]
 }
 
 export interface ShootAssetIndexSource {
   id: string
-  label: string
+  name: string
+  author: string
+  license: string
+  licenseUrl: string
   homepage: string
-  license: { id: string; name: string; url: string }
-  terms: string
-  creditRequired: boolean
-  /** Hosts the main process may fetch image files from for this source. */
-  allowedHosts: string[]
   rating: 'sfw' | 'r18'
-  /** Set to 'disabled' in the index repo to withdraw a source without an app release. */
-  status?: 'active' | 'disabled'
-  items: ShootAssetIndexItem[]
+  notes: string
+  /** Always false: the app never downloads a source in bulk. */
+  bulkDownloadAllowed: boolean
 }
 
 export interface ShootAssetIndexItem {
   id: string
+  sourceId: string
   name: string
-  category?: string
+  category: 'portrait' | 'outfit' | 'pose' | 'style'
   thumb: string
   full: string
-  page?: string
-  author?: string
-  tags?: string[]
+  author: string
+  license: string
+  licenseUrl: string
+  sourceUrl: string
+  rating: 'sfw' | 'r18'
+  tags: string[]
+  nsfw: boolean
+  attribution: boolean
+  attributionNote: string
+  createdAt: string
+}
+
+/** What `shoot:asset-index` answers: the index plus whether it is the last cached copy after a failed refresh. */
+export interface ShootAssetIndexResponse {
+  index: ShootAssetIndex
+  /** True when the network refresh failed and the last saved copy is served (UI shows 「素材列表可能过期」). */
+  stale: boolean
+  /** ISO time the shown copy was fetched from the network. */
+  fetchedAt: string
+  /** Last refresh error, present when `stale` is true. */
+  error?: string
+}
+
+/** What `shoot:asset-fetch` answers: a cached thumbnail or a picture imported into the project's assets. */
+export interface ShootAssetFetchResult {
+  kind: 'thumb' | 'full'
+  /** Local file path: `<data root>/cache/shoot-assets/thumbs/...` for a thumb, project assets for a full picture. */
+  path: string
+  /** `clover://local?path=...` URL for `<img crossOrigin="anonymous">` and canvas reads. */
+  url: string
+  width?: number
+  height?: number
+  /** True when a thumbnail came from the local cache without a network request. */
+  cached: boolean
 }
 
 export type GpuSelection = 'auto' | { uuid: string }

@@ -6,6 +6,7 @@
  */
 import type { McpClientStatus } from '@shared/mcpClients'
 import type { MangaSeries } from '@shared/manga/model'
+import type { ShootBatch } from '@shared/shoot'
 import type { AiConversationInfo, AiProviderInfo, AiToolCall } from '@shared/ai'
 import type { PendingCapabilityApproval } from '@shared/agentHub'
 import type { GbcJobSnapshot, GbcParseResult, GbcStatus } from '@shared/gbc'
@@ -37,6 +38,7 @@ import type {
   ModelImportState,
   ProjectDocument,
   Settings,
+  ShootAssetIndex,
   TrainerVersion,
   LoraProfile,
 } from '@shared/types'
@@ -72,6 +74,7 @@ import {
 } from './fixtures'
 import { installStateFixture, type MockInstallState } from './install'
 import type { MockImportFile } from './modelImport'
+import { shootIndexFixture } from './shoot'
 import { combinationBundle } from '@shared/modelCombos'
 import {
   trainingBlockedFixture,
@@ -136,6 +139,12 @@ export interface MockBackendState {
   projects: ProjectDocument[]
   /** 漫画 series (manga:*); a new one also gets a backing project in `projects`, as main does. */
   manga: MangaSeries[]
+  /** 出片 batches (shoot:list / shoot:save / shoot:delete), full documents as main persists them. */
+  shoot: ShootBatch[]
+  /** Fake remote asset index answered by shoot:asset-index (shared types: ShootAssetIndex). */
+  shootIndex: ShootAssetIndex
+  /** When true shoot:asset-index answers the last copy marked stale. */
+  shootIndexStale?: boolean
   /** Answers ai:complete gives, in order (storyboard, memory); empty = the request fails. */
   aiCompletions: string[]
   /** What 选择图片 (dialog:pick-images) returns. */
@@ -260,6 +269,8 @@ export function scenario(name: ScenarioName = 'ready', patch: Partial<MockBacken
     ],
     projects: [],
     manga: [],
+    shoot: [],
+    shootIndex: shootIndexFixture(),
     aiCompletions: [],
     pickedImages: [],
     aiProviders: [],
