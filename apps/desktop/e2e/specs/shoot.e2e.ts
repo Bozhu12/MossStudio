@@ -446,4 +446,190 @@ describe('shoot page', () => {
     await expectVisualRules(page, 'shoot results dark', AXIS_STRIP_ALLOW)
     await app.screenshot('shoot-results-dark')
   })
+
+  it('shows style cover thumbnails, 暂无样片 placeholders and a keyboard-switchable sample lightbox', async () => {
+    const page = await openShoot(app, {
+      theme: 'light',
+      seed: () => {
+        const mock = window.__mock
+        mock.state.shootStyles = {
+          realistic: [1, 2, 3].map((n) => {
+            const id = `img-000${n}`
+            const path = `/fixture/data/shoot/styles/realistic/images/${id}-800x1000.png`
+            return {
+              id,
+              file: `images/${id}.png`,
+              source: 'generated' as const,
+              author: 'moss-infer',
+              license: 'CC0-1.0',
+              createdAt: '2026-12-31',
+              path,
+              url: `clover://local?path=${encodeURIComponent(path)}`,
+            }
+          }),
+        }
+        mock.state.shootIndex.items.push({
+          id: 'realistic-ref-01',
+          sourceId: mock.state.shootIndex.sources[0]!.id,
+          name: '写实画风远端参考',
+          category: 'style',
+          thumb: 'https://assets.shoot.test/style/realistic-ref-01-thumb.jpg',
+          full: 'https://assets.shoot.test/style/realistic-ref-01-full.png',
+          author: 'anhao',
+          license: 'CC0-1.0',
+          licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
+          sourceUrl: 'https://ai-pose-gallery.anhao.app/style/realistic-ref-01',
+          rating: 'sfw',
+          tags: ['style', 'realistic'],
+          nsfw: false,
+          attribution: true,
+          attributionNote: 'Remote style sample credit',
+          createdAt: '2026-12-31',
+        })
+      },
+    })
+    const root = page.locator('[data-page="/shoot"]')
+    await root.getByRole('button', { name: '选风格' }).click()
+    const drawer = page.getByRole('dialog', { name: '素材库' })
+    await drawer.locator('[data-asset-card="realistic"]').waitFor()
+
+    // Cover thumbnail loads from local clover:// and shows merged count (3 local + 1 remote reference).
+    const coverImg = drawer.locator('[data-style-cover="realistic"] img').first()
+    await coverImg.waitFor()
+    await expect
+      .poll(() =>
+        coverImg.evaluate((el) => {
+          const img = el as HTMLImageElement
+          return (img.getAttribute('src') ?? '').startsWith('clover://') && img.complete && img.naturalWidth > 0
+        }),
+      )
+      .toBe(true)
+    await expect(drawer.locator('[data-style-sample-count="realistic"]').innerText()).resolves.toBe('4 张样片')
+
+    // A preset with no samples degrades to a non-clickable placeholder.
+    const emptyCard = drawer.locator('[data-asset-card="retro-film"]')
+    await emptyCard.getByText('暂无样片').first().waitFor()
+    expect(await emptyCard.locator('[data-style-cover-open]').count()).toBe(0)
+    await expectVisualRules(page, 'shoot style cards with covers light', AXIS_STRIP_ALLOW)
+    await app.screenshot('shoot-style-covers-light')
+
+    // Click cover -> lightbox opens on image 1; mouse button and keyboard switch samples; Esc closes only lightbox.
+    await drawer.getByRole('button', { name: '放大查看 写实人像写真 样片' }).click()
+    const lightbox = page.getByRole('dialog', { name: '写实人像写真 · 画风样片' })
+    await lightbox.waitFor()
+    await expect(lightbox.locator('[data-style-lightbox-counter]').innerText()).resolves.toBe('第 1 / 4 张')
+    await expect.poll(() => lightbox.locator('[data-style-lightbox-image="img-0001"]').count()).toBe(1)
+    await lightbox.locator('img[data-style-lightbox-image]').evaluate((el) => (el as HTMLImageElement).decode())
+    await app.screenshot('shoot-style-lightbox-light')
+    await expectVisualRules(page, 'shoot style lightbox light', AXIS_STRIP_ALLOW)
+
+    await lightbox.locator('[data-style-lightbox-next]').click()
+    await expect(lightbox.locator('[data-style-lightbox-counter]').innerText()).resolves.toBe('第 2 / 4 张')
+    await expect.poll(() => lightbox.locator('[data-style-lightbox-image="img-0002"]').count()).toBe(1)
+
+    await page.keyboard.press('ArrowRight')
+    await expect(lightbox.locator('[data-style-lightbox-counter]').innerText()).resolves.toBe('第 3 / 4 张')
+    await expect.poll(() => lightbox.locator('[data-style-lightbox-image="img-0003"]').count()).toBe(1)
+
+    await page.keyboard.press('ArrowRight')
+    await expect(lightbox.locator('[data-style-lightbox-counter]').innerText()).resolves.toBe('第 4 / 4 张')
+    await lightbox.getByText('作者：anhao').waitFor()
+    await lightbox.getByText('许可：CC0-1.0').waitFor()
+
+    await page.keyboard.press('ArrowLeft')
+    await expect(lightbox.locator('[data-style-lightbox-counter]').innerText()).resolves.toBe('第 3 / 4 张')
+    await lightbox.getByRole('button', { name: '上一张' }).first().click()
+    await expect(lightbox.locator('[data-style-lightbox-counter]').innerText()).resolves.toBe('第 2 / 4 张')
+
+    // Clicking 选用 switches recipe style, or Esc keeps drawer open for selection.
+    await lightbox.getByRole('button', { name: '选用「写实人像写真」画风' }).click()
+    await expect.poll(() => lightbox.count()).toBe(0)
+    await expect.poll(() => drawer.count()).toBe(1)
+    await drawer.getByRole('button', { name: '选择 日系二次元' }).click()
+    await expect
+      .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('mossstudio.shoot.recipe.v1') ?? '{}').styleIds))
+      .toEqual(['realistic', 'anime'])
+
+    // Remote category='style' entry was only referenced at runtime, never persisted into local sample list.
+    expect(await page.evaluate(() => window.__mock.state.shootStyles.realistic.every((item) => item.source !== 'remote'))).toBe(true)
+  })
+
+  it('edits style samples from settings admin entry and updates card cover immediately (dark theme)', async () => {
+    const page = await openShoot(app, {
+      theme: 'dark',
+      seed: () => {
+        window.__mock.state.shootStyles = {
+          realistic: [1, 2, 3].map((n) => {
+            const id = `img-000${n}`
+            const path = `/fixture/data/shoot/styles/realistic/images/${id}-800x1000.png`
+            return {
+              id,
+              file: `images/${id}.png`,
+              source: 'uploaded' as const,
+              author: '本地用户',
+              license: '本地上传',
+              createdAt: '2026-12-31',
+              path,
+              url: `clover://local?path=${encodeURIComponent(path)}`,
+            }
+          }),
+        }
+      },
+    })
+
+    await page.locator('[data-route="/settings"]').click()
+    await page.getByRole('navigation', { name: '设置分区' }).getByRole('button', { name: '功能' }).click()
+    await page.locator('[data-open-style-manager]').click()
+    const manager = page.getByRole('dialog', { name: '画风样片管理' })
+    await manager.locator('[data-style-manager="realistic"]').waitFor()
+    await expect(manager.locator('[data-style-manager-item]').count()).resolves.toBe(3)
+
+    // Upload from a chosen local file: immediately visible at the end of the grid.
+    await page.evaluate(() => {
+      window.__mock.state.pickedImages = ['/fixture/uploads/brand-new-sample.png']
+    })
+    await manager.locator('[data-style-upload]').click()
+    await expect(manager.locator('[data-style-manager-item]').count()).resolves.toBe(4)
+    const newItem = manager.locator('[data-style-manager-item="img-0004"]')
+    await newItem.waitFor()
+
+    // Reorder: move img-0004 up once -> index 2 (third position).
+    await newItem.getByRole('button', { name: '上移' }).click()
+    await expect
+      .poll(() =>
+        manager.locator('[data-style-manager-item]').evaluateAll((els) => els.map((el) => el.getAttribute('data-style-manager-item'))),
+      )
+      .toEqual(['img-0001', 'img-0002', 'img-0004', 'img-0003'])
+
+    // Set img-0004 as cover -> moves to front and carries 封面 pill.
+    await manager.locator('[data-style-manager-item="img-0004"]').getByRole('button', { name: '设为封面' }).click()
+    await expect
+      .poll(() =>
+        manager.locator('[data-style-manager-item]').evaluateAll((els) => els.map((el) => el.getAttribute('data-style-manager-item'))),
+      )
+      .toEqual(['img-0004', 'img-0001', 'img-0002', 'img-0003'])
+
+    // Delete img-0003 through the confirm dialog.
+    await manager.locator('[data-style-manager-item="img-0003"]').getByRole('button', { name: '删除' }).click()
+    const confirm = page.getByRole('dialog', { name: /删除样片 img-0003/ })
+    await confirm.getByRole('button', { name: '删除' }).click()
+    await expect(manager.locator('[data-style-manager-item]').count()).resolves.toBe(3)
+
+    await expectVisualRules(page, 'style sample manager dark')
+    await app.screenshot('shoot-style-manager-dark')
+    await manager.getByRole('button', { name: '完成' }).click()
+    await expect.poll(() => manager.count()).toBe(0)
+
+    // Back on 出片, the realistic card shows the new cover (img-0004 path) immediately.
+    await page.locator('[data-route="/shoot"]').click()
+    const root = page.locator('[data-page="/shoot"]')
+    await root.getByRole('heading', { name: '快速出片' }).waitFor()
+    await root.getByRole('button', { name: '选风格' }).click()
+    const drawer = page.getByRole('dialog', { name: '素材库' })
+    const newCoverImg = drawer.locator('[data-style-cover="realistic"] img').first()
+    await newCoverImg.waitFor()
+    await expect.poll(() => newCoverImg.evaluate((el) => (el as HTMLImageElement).getAttribute('src') ?? '')).toContain('brand-new-sample')
+    await expect(drawer.locator('[data-style-sample-count="realistic"]').innerText()).resolves.toBe('3 张样片')
+    await expectVisualRules(page, 'shoot style cards after admin dark', AXIS_STRIP_ALLOW)
+  })
 })

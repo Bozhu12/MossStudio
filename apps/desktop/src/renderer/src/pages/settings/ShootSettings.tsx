@@ -5,6 +5,7 @@ import { useApp } from '../../store'
 import { Button, Group, Row, Section, Select } from '../../components/ui'
 import { SwitchRow, TextSetting, useSaveSettings } from './fields'
 import { AgeGate } from '../shoot/AgeGate'
+import { StyleSampleManager } from '../shoot/StyleSampleManager'
 
 /** 设置 › 功能 › 出片: concurrency, asset cache cap and safe mode. */
 export function ShootSettings(): React.JSX.Element {
@@ -12,6 +13,7 @@ export function ShootSettings(): React.JSX.Element {
   const save = useSaveSettings()
   const navigate = useNavigate()
   const [ageOpen, setAgeOpen] = useState(false)
+  const [samplesOpen, setSamplesOpen] = useState(false)
 
   return (
     <Section
@@ -57,7 +59,13 @@ export function ShootSettings(): React.JSX.Element {
           inputClassName="w-24"
           onSave={(shootAssetCacheMb) => save({ shootAssetCacheMb })}
         />
+        <Row title="画风样片管理" description="上传、替换、删除、调整顺序和设置封面。样片保存在本机数据目录，不随软件打包。">
+          <Button size="xs" onClick={() => setSamplesOpen(true)} data-open-style-manager>
+            管理样片
+          </Button>
+        </Row>
       </Group>
+      <StyleSampleManager open={samplesOpen} onClose={() => setSamplesOpen(false)} />
       <AgeGate
         open={ageOpen}
         onClose={() => setAgeOpen(false)}

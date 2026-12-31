@@ -15,7 +15,14 @@ import {
   type ShootPose,
   type ShootRecipe,
 } from '@shared/shoot'
-import type { ShootAssetFetchResult, ShootAssetIndex, ShootAssetIndexItem, ShootAssetIndexResponse } from '@shared/types'
+import type {
+  ShootAssetFetchResult,
+  ShootAssetIndex,
+  ShootAssetIndexItem,
+  ShootAssetIndexResponse,
+  ShootStyleSample,
+  ShootStyleSampleList,
+} from '@shared/types'
 import { ApiError, call } from '../../lib/api'
 import { electronStudioClient } from '../../lib/studioClient'
 import { useApp } from '../../store'
@@ -215,6 +222,16 @@ export interface ShootStore {
   requestThumbs: (items: Array<Pick<ShootAssetIndexItem, 'sourceId' | 'id'>>) => void
   markThumbFailed: (key: string) => void
 
+  /** Local style sample lists by preset id (`shoot:styles-list`), refreshed immediately after edits. */
+  styleSamples: Record<string, ShootStyleSample[]>
+  styleSamplesLoaded: Record<string, boolean>
+  styleSamplesLoading: Record<string, boolean>
+  loadStyleSamples: (styleId: string, force?: boolean) => Promise<void>
+  uploadStyleSamples: (styleId: string, paths: string[], replaceImageId?: string) => Promise<ShootStyleSampleList>
+  deleteStyleSample: (styleId: string, imageId: string) => Promise<void>
+  setStyleSampleCover: (styleId: string, imageId: string) => Promise<void>
+  moveStyleSample: (styleId: string, imageId: string, direction: 'up' | 'down') => Promise<void>
+
   setProjectId: (projectId: string) => void
   ensureProjectId: () => Promise<string>
   updateRecipe: (patch: Partial<ShootRecipe>) => void
@@ -344,6 +361,53 @@ export const useShootStore = create<ShootStore>((set, get) => {
     assetError: null,
     thumbUrls: {},
     thumbFailed: {},
+    styleSamples: {},
+    styleSamplesLoaded: {},
+    styleSamplesLoading: {},
+
+    async loadStyleSamples(styleId, force = false) {
+      const state = get()
+      if (state.styleSamplesLoading[styleId] || (!force && state.styleSamplesLoaded[styleId])) return
+      set((s) => ({ styleSamplesLoading: { ...s.styleSamplesLoading, [styleId]: true } }))
+      try {
+        const reply = await call<ShootStyleSampleList>(Ipc.shootStylesList, { styleId })
+        set((s) => ({
+          styleSamples: { ...s.styleSamples, [styleId]: reply.images },
+          styleSamplesLoaded: { ...s.styleSamplesLoaded, [styleId]: true },
+          styleSamplesLoading: { ...s.styleSamplesLoading, [styleId]: false },
+        }))
+      } catch {
+        set((s) => ({ styleSamplesLoading: { ...s.styleSamplesLoading, [styleId]: false } }))
+      }
+    },
+
+    async uploadStyleSamples(styleId, paths, replaceImageId) {
+      const reply = await call<ShootStyleSampleList>(Ipc.shootStylesUpload, {
+        styleId,
+        ...(paths.length ? { paths } : {}),
+        ...(replaceImageId ? { replaceImageId } : {}),
+      })
+      set((s) => ({
+        styleSamples: { ...s.styleSamples, [styleId]: reply.images },
+        styleSamplesLoaded: { ...s.styleSamplesLoaded, [styleId]: true },
+      }))
+      return reply
+    },
+
+    async deleteStyleSample(styleId, imageId) {
+      const reply = await call<ShootStyleSampleList>(Ipc.shootStylesDelete, { styleId, imageId })
+      set((s) => ({ styleSamples: { ...s.styleSamples, [styleId]: reply.images } }))
+    },
+
+    async setStyleSampleCover(styleId, imageId) {
+      const reply = await call<ShootStyleSampleList>(Ipc.shootStylesCover, { styleId, imageId })
+      set((s) => ({ styleSamples: { ...s.styleSamples, [styleId]: reply.images } }))
+    },
+
+    async moveStyleSample(styleId, imageId, direction) {
+      const reply = await call<ShootStyleSampleList>(Ipc.shootStylesReorder, { styleId, imageId, direction })
+      set((s) => ({ styleSamples: { ...s.styleSamples, [styleId]: reply.images } }))
+    },
 
     setProjectId(projectId) {
       if (!projectId) return

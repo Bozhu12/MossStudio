@@ -1,7 +1,7 @@
 ---
 status: current
 last-verified: 2026-12-31 (7542b1c)
-code: apps/desktop/src/renderer/src/pages/shoot/, apps/desktop/src/renderer/src/pages/Shoot.tsx, apps/desktop/src/shared/shoot/, apps/desktop/src/main/services/shoot.ts, apps/desktop/src/main/services/shootAssets.ts
+code: apps/desktop/src/renderer/src/pages/shoot/, apps/desktop/src/renderer/src/pages/Shoot.tsx, apps/desktop/src/shared/shoot/, apps/desktop/src/main/services/shoot.ts, apps/desktop/src/main/services/shootAssets.ts, apps/desktop/src/main/services/shootStyles.ts
 ---
 
 # 快速出片 (shoot page)
@@ -53,6 +53,47 @@ Other batch channels: `shoot:list` (`Ipc.shootList`) returns `ShootBatch[]`, `sh
   - Hand-picked costume subsets (`curated-outfits`): used one picture at a time as a generation reference only; bulk download, automated scraping, redistribution and mirroring are forbidden. Only a curated subset of metadata is indexed, never a full-site crawl.
 - Generated images do not burn an attribution watermark. The credits for every asset used by a task are frozen into `ShootTask.credits` at enqueue time and shown on the card's detail line.
 - Safe mode (`Settings.shootSfwOnly`, default `true`) hides items and sources whose `rating` is `r18` or `nsfw: true`, in both the drawer and store selection helpers (`canUseAsset`). Turning 安全模式 off opens `AgeGate` (「部分素材仅适合成年人。请确认你已满 18 岁。」). Only 我已满 18 岁 persists `shootAdultConfirmed: true` together with `shootSfwOnly: false`, and the drawer also requires `shootAdultConfirmed === true && shootSfwOnly === false` before showing r18 items.
+
+## Style sample gallery
+
+Each style preset card in 素材库 › 风格 (`AssetDrawer`) shows a cover thumbnail above its name and prompt, with a `N 张样片` count on the bottom row. When a preset has no samples, the card shows a non-clickable placeholder reading 暂无样片 and selection by its text card still works. The lightbox and the cover thumbnail read the same `shootStore.styleSamples` cache.
+
+### Sources and storage on disk
+
+- Local samples live under `<data root>/shoot/styles/<styleId>/` (`MOSSSTUDIO_DATA` when set), managed by `main/services/shootStyles.ts`:
+  - `manifest.json` has `{ "styleId": "<preset id>", "updatedAt": "<ISO time>", "images": [{ "id": "img-0001", "file": "images/img-0001.png", "source": "generated|uploaded|remote", "author": "…", "license": "…", "attributionNote": "…", "createdAt": "YYYY-MM-DD" }] }`. This is the contract shared with the external local sample generator; extra top-level or per-entry fields are preserved on rewrite (`passthrough`).
+  - Image bytes sit in `images/<imageId>.<ext>` (`png`, `jpg`, `jpeg`, `webp`). They never enter the repository or the installer package, and remote images are never downloaded into this folder.
+  - The first entry `images[0]` is the cover. 设为封面 moves that entry to index 0 instead of adding a separate `coverId` field, so external generators that only write `styleId`/`updatedAt`/`images` stay compatible.
+  - Reads degrade instead of throwing when `manifest.json` is missing, has broken JSON or fails validation: the card falls back to 暂无样片 (or remote samples if any exist). Entries whose `file` escapes `images/` (for example `../` paths or non-picture extensions) or whose file is missing on disk are skipped.
+- Remote style samples: `index.items` with `category: 'style'` that match a preset (`item.id === styleId` or a tag equal to `styleId` or the preset's Chinese label) are merged after local samples in the renderer (`mergeStyleSamples` in `pages/shoot/styleSamples.ts`), carrying `author`, `license`, `licenseUrl`, `sourceUrl` and `attributionNote` and a `远端图库` badge. They respect 安全模式, are **never written into `manifest.json`**, and their thumbnails load only through `shoot:asset-fetch` (`kind: 'thumb'`, the bounded LRU cache under `<data root>/cache/shoot-assets/`, never a direct origin `<img>` URL). Local sample files load via `clover://local?path=...`; `registerGalleryProtocol` in `main/services/gallery.ts` allows picture extensions under `paths.shootStyles()` in addition to the shoot thumb cache. Remote samples are runtime references only with attribution, never bulk-downloaded or mirrored (ADR-0021 and ADR-0023).
+
+### Thumbnail and lightbox behaviour
+
+- `StyleCoverThumb.tsx` loads the manifest list per preset and renders its `<img>` only once the card nears the viewport (`IntersectionObserver`, `rootMargin: 120px`), reusing the lazy pattern from `CachedAssetThumb`. Remote covers only request the single cover's cached thumbnail, never all samples.
+- Clicking a cover opens `StyleSampleLightbox.tsx` over the drawer (clicking the card text still toggles style selection). It supports 上一张 / 下一张 buttons and the left/right overlay buttons, keyboard `←` / `→` (wrapping), Esc to close the lightbox without closing the drawer, and shows `第 n / N 张`. Adjacent images are preloaded and pre-decoded (`new Image()` + `decode()`) and the active `<img>` uses `decoding="sync"` so stepping through cached samples does not stutter. The lightbox shows author, licence, remote attribution links and a 选用「…」画风 action.
+
+### Admin editing entry
+
+- Entry: 设置 › 功能 › 出片 › 画风样片管理 › 管理样片 (`ShootSettings.tsx` → `StyleSampleManager.tsx`). It sits only in settings so ordinary users picking a style never hit edit controls by accident.
+- Operators can pick a preset from the dropdown, then:
+  - 上传样片: opens a native file dialog (`png`, `jpg`, `jpeg`, `webp`), validates size (`MAX_IMPORT_BYTES` = 80 MB) and image header (`readImageHeader`, `MAX_IMAGE_EDGE`) before writing anything (all-or-nothing validation), writes files atomically to `images/` and updates `manifest.json` via temp-file rename (`writeFileAtomic` + `renameWithRetry`) under a per-style lock. New files get sequential `img-NNNN` ids and `source: 'uploaded'`.
+  - 设为封面 (moves entry to index 0), 上移 / 下移 (adjacent swap, boundary buttons disabled), 替换 (replaces a local entry's image file in its current position), 删除 (`ConfirmDialog`, deletes both manifest entry and local image file).
+  - Every mutating IPC returns the full updated `ShootStyleSampleList`; the store writes it straight into `styleSamples[styleId]`, so both the manager and the style card cover reflect changes immediately.
+
+### Style sample IPC channels
+
+All channels are declared in `shared/channels.ts`, validated by `shared/schemas.ts` (`toResult` maps zod failures to `BAD_REQUEST` and service errors to their `E_*` code), and registered in `main/ipc.ts`:
+
+| Channel | Payload | Result |
+| --- | --- | --- |
+| `shoot:styles-list` (`Ipc.shootStylesList`) | `{ styleId }` | `ShootStyleSampleList` (`{ styleId, updatedAt, images: ShootStyleSample[] }`, local entries with `path` and `clover://` `url` including `&v=<mtime>` cache buster) |
+| `shoot:styles-image` (`Ipc.shootStylesImage`) | `{ styleId, imageId }` | `ShootStyleImageReply` (`{ path, url, width?, height? }`), or `E_NOT_FOUND` |
+| `shoot:styles-upload` (`Ipc.shootStylesUpload`) | `{ styleId, paths?: string[], replaceImageId?: string }` (`paths` omitted/empty opens file dialog; canceled dialog returns current list) | `ShootStyleSampleList` after import; `E_INPUT_PATH`, `E_IMAGE_FORMAT` or `E_IMAGE_TOO_LARGE` on invalid files |
+| `shoot:styles-delete` (`Ipc.shootStylesDelete`) | `{ styleId, imageId }` | `ShootStyleSampleList`, or `E_NOT_FOUND` |
+| `shoot:styles-cover` (`Ipc.shootStylesCover`) | `{ styleId, imageId }` | `ShootStyleSampleList` with `imageId` first, or `E_NOT_FOUND` |
+| `shoot:styles-reorder` (`Ipc.shootStylesReorder`) | `{ styleId, imageId, direction: 'up' \| 'down' }` | `ShootStyleSampleList`, or `E_NOT_FOUND` |
+
+`styleId` must match `^[a-z0-9]+(?:-[a-z0-9]+)*$` and `imageId` `^[A-Za-z0-9][A-Za-z0-9_-]*$`. UI changes in this slice require maintainer design review (ADR-0023).
 
 ## Not built yet
 
