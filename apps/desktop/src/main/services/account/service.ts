@@ -277,12 +277,20 @@ export class AccountService {
     })
   }
 
-  /** Admin access is the local no-login session or a signed-in email in admin.emails; owner alone does not grant it. */
+  /**
+   * Admin access: local no-login session, unauthenticated owner-machine entry,
+   * or a signed-in email in admin.emails. A signed-in ordinary email on the
+   * owner machine is not admin.
+   */
   private assertAdmin(db: AccountDatabase): void {
     if (db.meta(SESSION_KEYS.local) === '1') return
     const email = db.meta(SESSION_KEYS.email)
     const sessionMachine = db.meta(SESSION_KEYS.machine)
-    if (!email || sessionMachine !== this.machine()) throw codedError('E_FORBIDDEN', '请先以管理员邮箱登录')
+    if (!email) {
+      if (db.isOwner()) return
+      throw codedError('E_FORBIDDEN', '请先以管理员邮箱登录')
+    }
+    if (sessionMachine !== this.machine()) throw codedError('E_FORBIDDEN', '请先以管理员邮箱登录')
     const config = parseRuntimeConfig(db.listConfig())
     if (!config.adminEmails.includes(normalizeEmail(email))) throw codedError('E_FORBIDDEN', '当前账号不是管理员')
   }
