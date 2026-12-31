@@ -18,12 +18,22 @@ describe('account login and admin', () => {
     const page = await app.open({ scenario: 'signedOut', route: '/studio', theme: 'dark', defer: true })
     await page.evaluate(() => {
       window.__mock.state.account.owner = false
-      window.__mock.state.account.session = { ...window.__mock.state.account.session, owner: false, isAdmin: false }
+      window.__mock.state.account.session = {
+        ...window.__mock.state.account.session,
+        owner: false,
+        isAdmin: false,
+        configError: '尚未完成发件配置：请在管理页「系统配置」填写 smtp.user、smtp.pass 后重试',
+      }
     })
     await app.start()
     await expect.poll(() => page.getByRole('heading', { name: '登录 MossStudio' }).isVisible()).toBe(true)
     expect(await page.getByRole('button', { name: '本机管理设置' }).count()).toBe(0)
     expect(await page.getByRole('button', { name: '发送验证码' }).isDisabled()).toBe(true)
+    expect(await page.getByText('登录暂不可用，请联系管理员').isVisible()).toBe(true)
+    expect(await page.getByText(/尚未完成发件配置/).count()).toBe(0)
+    expect(await page.getByRole('button', { name: '去配置' }).count()).toBe(0)
+    expect(await page.locator('[data-login-guide-title]').textContent()).toContain('登录与首次出片引导')
+    expect(await page.locator('[data-login-guide-image]').isVisible()).toBe(true)
 
     await page.getByLabel('邮箱').fill('friend@example.com')
     await page.getByRole('button', { name: '发送验证码' }).click()
@@ -64,6 +74,28 @@ describe('account login and admin', () => {
       isAdmin: true,
       projectId: 'owner-local',
     })
+
+    await rail(page).getByRole('button', { name: '账号' }).click()
+    await expect.poll(() => page.locator('[data-account-email]').textContent()).toContain('本机使用（免登录）')
+    await page.locator('[data-account-logout]').click()
+    await expect.poll(() => page.getByRole('heading', { name: '登录 MossStudio' }).isVisible()).toBe(true)
+    expect(await page.evaluate(() => window.__mock.state.account.session.authenticated)).toBe(false)
+  })
+
+  it('shows missing mail details and a system-config shortcut to admins', async () => {
+    const page = await app.open({ scenario: 'signedOut', route: '/studio', theme: 'light', defer: true })
+    await page.evaluate(() => {
+      window.__mock.state.account.session = {
+        ...window.__mock.state.account.session,
+        configError: '尚未完成发件配置：请在管理页「系统配置」填写 smtp.user、smtp.pass 后重试',
+      }
+    })
+    await app.start()
+    await expect.poll(() => page.getByRole('heading', { name: '登录 MossStudio' }).isVisible()).toBe(true)
+    expect(await page.getByText(/尚未完成发件配置/).isVisible()).toBe(true)
+    await page.getByRole('button', { name: '去配置' }).click()
+    await expect.poll(() => page.getByRole('heading', { name: '管理' }).isVisible()).toBe(true)
+    await expect.poll(() => page.getByLabel('smtp.host 的值').isVisible()).toBe(true)
   })
 
   it('lets the local owner open admin settings without logging in and return to login', async () => {
@@ -104,7 +136,14 @@ describe('account login and admin', () => {
     expect(await passInput.getAttribute('type')).toBe('password')
     expect(await passInput.inputValue()).toBe('')
     expect(await passInput.getAttribute('placeholder')).toContain('已配置')
-    expect(await page.getByRole('button', { name: '保存 smtp.pass' }).isDisabled()).toBe(true)
+    expect(await page.getByRole('button', { name: '保存 smtp.pass' }).isDisabled()).toBe(false)
+    await page.getByRole('button', { name: '保存 smtp.pass' }).click()
+    await expect.poll(() => page.getByText(/留空，保持原值/).isVisible()).toBe(true)
+    expect(
+      await page.evaluate(
+        () => (window.__mock.state.account as MockAccountState).config.find((item) => item.key === 'smtp.pass')?.configured,
+      ),
+    ).toBe(true)
 
     await page.getByLabel('smtp.from 的值').fill('new-from@qq.com')
     await page.getByRole('button', { name: '保存 smtp.from' }).click()

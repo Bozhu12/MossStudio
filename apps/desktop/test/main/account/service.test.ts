@@ -97,7 +97,7 @@ describe('local account service: login, projects and admin backend', () => {
       authenticated: true,
       email: 'newuser@example.com',
       owner: true,
-      isAdmin: true,
+      isAdmin: false,
       machineCode: 'MACHINE-TEST',
     })
     expect(session.projectId).toMatch(/^user-newuser-[0-9a-f]{8}$/)
@@ -174,11 +174,36 @@ describe('local account service: login, projects and admin backend', () => {
 
     await service.adminSaveConfig({ key: 'smtp.user', value: 'sender@example.com' })
     await service.adminSaveConfig({ key: 'smtp.pass', value: 'auth-code-secret' })
+    await service.adminSaveConfig({ key: 'admin.emails', value: 'owner@example.com' })
     await service.startLogin({ email: 'owner@example.com' })
     const emailSession = await service.verifyLogin({ email: 'owner@example.com', code: sent.at(-1)!.code })
     expect(emailSession).toMatchObject({ authenticated: true, email: 'owner@example.com', owner: true, isAdmin: true })
     await service.logout()
     expect(await service.status()).toMatchObject({ authenticated: false, owner: true, isAdmin: true })
+  })
+
+  it('grants admin to the local no-login session without any admin email', async () => {
+    const { service } = setup()
+    const local = await service.useLocalOwner()
+    expect(local).toMatchObject({ authenticated: true, email: null, owner: true, isAdmin: true })
+    expect(await service.adminListUsers()).toEqual([])
+    expect(await service.adminGetConfig()).not.toHaveLength(0)
+  })
+
+  it('keeps admin calls closed to ordinary email accounts on the owner machine', async () => {
+    const { sent, service } = setup()
+    await service.adminSaveConfig({ key: 'smtp.user', value: 'sender@example.com' })
+    await service.adminSaveConfig({ key: 'smtp.pass', value: 'auth-code-secret' })
+    await service.adminSaveConfig({ key: 'smtp.from', value: 'sender@example.com' })
+    await service.adminSaveConfig({ key: 'admin.emails', value: 'admin@example.com' })
+    await service.startLogin({ email: 'other@example.com' })
+    const session = await service.verifyLogin({ email: 'other@example.com', code: sent.at(-1)!.code })
+    expect(session).toMatchObject({ authenticated: true, email: 'other@example.com', owner: true, isAdmin: false })
+    await expect(service.adminListUsers()).rejects.toMatchObject({ code: 'E_FORBIDDEN' })
+    await expect(service.adminGetConfig()).rejects.toMatchObject({ code: 'E_FORBIDDEN' })
+    await expect(service.adminSaveConfig({ key: 'smtp.host', value: 'evil.example.com' })).rejects.toMatchObject({
+      code: 'E_FORBIDDEN',
+    })
   })
 
   it('keeps admin calls closed to non-admin accounts when the local owner flag is off', async () => {
