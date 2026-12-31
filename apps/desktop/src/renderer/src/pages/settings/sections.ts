@@ -37,6 +37,7 @@ const ALIASES: Record<string, SettingsSectionId> = {
   remote: 'devices',
   hosts: 'devices',
   lan: 'features',
+  shoot: 'features',
   alerts: 'updates',
   notifications: 'updates',
   diagnostics: 'about',
