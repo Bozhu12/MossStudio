@@ -66,6 +66,7 @@ Decisions are ADRs in [decisions/](decisions/README.md), one per choice, never e
 | Remote 出片 asset index and read-only runtime cache pipeline | [0021](decisions/0021-remote-asset-index-and-read-only-cache.md) |
 | Pose inputs in two phases: reference + text first, control adapters later | [0022](decisions/0022-pose-control-phasing.md) |
 | 出片 style sample gallery storage, cover order and runtime remote merge | [0023](decisions/0023-shoot-style-sample-gallery.md) |
+| A chosen style sample enters the engine as a separate style reference picture | [0024](decisions/0024-shoot-style-reference-from-selected-sample.md) |
 
 ## Records and history
 

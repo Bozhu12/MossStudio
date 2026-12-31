@@ -197,6 +197,11 @@ export function ComboBar({ runner }: { runner: ShootQueueRunner }): React.JSX.El
       {expanded.warnings.length ? <Notice tone="info">{expanded.warnings[0]}</Notice> : null}
       <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
         {recipe.draft ? <Tag>草稿参数</Tag> : <Tag>标准参数</Tag>}
+        {recipe.styleReference && recipe.styleIds.includes(recipe.styleReference.styleId) ? (
+          <span data-combo-style-reference={recipe.styleReference.imageId}>
+            <Tag>风格参考 {recipe.styleReference.imageId}</Tag>
+          </span>
+        ) : null}
         {recipe.portraits.length === 0 ? <span className="text-caption text-ink-2">先选一张人像，或点「随机捏人」直接开始</span> : null}
       </div>
     </div>

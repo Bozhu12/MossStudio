@@ -14,12 +14,14 @@ import {
   type ShootBatchSave,
   type ShootPose,
   type ShootRecipe,
+  type ShootStyleReference,
 } from '@shared/shoot'
 import type {
   ShootAssetFetchResult,
   ShootAssetIndex,
   ShootAssetIndexItem,
   ShootAssetIndexResponse,
+  ShootStyleImageReply,
   ShootStyleSample,
   ShootStyleSampleList,
 } from '@shared/types'
@@ -239,6 +241,9 @@ export interface ShootStore {
   deleteStyleSample: (styleId: string, imageId: string) => Promise<void>
   setStyleSampleCover: (styleId: string, imageId: string) => Promise<void>
   moveStyleSample: (styleId: string, imageId: string, direction: 'up' | 'down') => Promise<void>
+  /** Resolves the selected local sample's runtime path and stores it as the style reference picture. */
+  selectStyleSample: (styleId: string, imageId: string) => Promise<{ ok: true } | { ok: false; message: string }>
+  clearStyleReference: () => void
 
   setProjectId: (projectId: string) => void
   ensureProjectId: () => Promise<string>
@@ -293,8 +298,19 @@ function isCatalogItemSelected(recipe: ShootRecipe, item: ShootAssetIndexItem): 
   return recipe.poses.some((pose) => pose.asset?.assetId === item.id)
 }
 
+/** Drops the style reference when its preset is no longer selected. */
+function withStyleIds(recipe: ShootRecipe, styleIds: string[]): ShootRecipe {
+  if (!recipe.styleReference || styleIds.includes(recipe.styleReference.styleId)) return { ...recipe, styleIds }
+  const { styleReference: _removed, ...rest } = recipe
+  return { ...rest, styleIds }
+}
+
 function removeCatalogItem(recipe: ShootRecipe, item: ShootAssetIndexItem): ShootRecipe {
-  if (item.category === 'style') return { ...recipe, styleIds: recipe.styleIds.filter((id) => id !== item.id) }
+  if (item.category === 'style')
+    return withStyleIds(
+      recipe,
+      recipe.styleIds.filter((id) => id !== item.id),
+    )
   if (item.category === 'portrait') return { ...recipe, portraits: recipe.portraits.filter((asset) => asset.assetId !== item.id) }
   if (item.category === 'outfit') return { ...recipe, outfits: recipe.outfits.filter((asset) => asset.assetId !== item.id) }
   return { ...recipe, poses: recipe.poses.filter((pose) => pose.asset?.assetId !== item.id) }
@@ -405,12 +421,16 @@ export const useShootStore = create<ShootStore>((set, get) => {
         styleSamples: { ...s.styleSamples, [styleId]: reply.images },
         styleSamplesLoaded: { ...s.styleSamplesLoaded, [styleId]: true },
       }))
+      const reference = get().recipe.styleReference
+      if (replaceImageId && reference?.styleId === styleId && reference.imageId === replaceImageId) get().clearStyleReference()
       return reply
     },
 
     async deleteStyleSample(styleId, imageId) {
       const reply = await call<ShootStyleSampleList>(Ipc.shootStylesDelete, { styleId, imageId })
       set((s) => ({ styleSamples: { ...s.styleSamples, [styleId]: reply.images } }))
+      const reference = get().recipe.styleReference
+      if (reference?.styleId === styleId && reference.imageId === imageId) get().clearStyleReference()
     },
 
     async setStyleSampleCover(styleId, imageId) {
@@ -421,6 +441,40 @@ export const useShootStore = create<ShootStore>((set, get) => {
     async moveStyleSample(styleId, imageId, direction) {
       const reply = await call<ShootStyleSampleList>(Ipc.shootStylesReorder, { styleId, imageId, direction })
       set((s) => ({ styleSamples: { ...s.styleSamples, [styleId]: reply.images } }))
+    },
+
+    async selectStyleSample(styleId, imageId) {
+      try {
+        const reply = await call<ShootStyleImageReply>(Ipc.shootStylesImage, { styleId, imageId })
+        const sample = get().styleSamples[styleId]?.find((item) => item.id === imageId)
+        const reference: ShootStyleReference = {
+          styleId,
+          imageId,
+          path: reply.path,
+          ...(sample?.file ? { file: sample.file } : {}),
+          ...(sample?.author ? { author: sample.author } : {}),
+          ...(sample?.license ? { license: sample.license } : {}),
+        }
+        changeRecipe((recipe) => ({
+          ...recipe,
+          styleIds: recipe.styleIds.includes(styleId) ? recipe.styleIds : [...recipe.styleIds, styleId],
+          styleReference: reference,
+        }))
+        return { ok: true }
+      } catch (error) {
+        return {
+          ok: false,
+          message: error instanceof Error && error.message ? error.message : '样片文件找不到了，请重新选择一张样片',
+        }
+      }
+    },
+
+    clearStyleReference() {
+      changeRecipe((recipe) => {
+        if (!recipe.styleReference) return recipe
+        const { styleReference: _removed, ...rest } = recipe
+        return rest
+      })
     },
 
     setProjectId(projectId) {
@@ -493,10 +547,12 @@ export const useShootStore = create<ShootStore>((set, get) => {
     },
 
     toggleStyle(styleId) {
-      changeRecipe((recipe) => ({
-        ...recipe,
-        styleIds: recipe.styleIds.includes(styleId) ? recipe.styleIds.filter((id) => id !== styleId) : [...recipe.styleIds, styleId],
-      }))
+      changeRecipe((recipe) =>
+        withStyleIds(
+          recipe,
+          recipe.styleIds.includes(styleId) ? recipe.styleIds.filter((id) => id !== styleId) : [...recipe.styleIds, styleId],
+        ),
+      )
     },
 
     removeAsset(axis, key) {
@@ -528,7 +584,10 @@ export const useShootStore = create<ShootStore>((set, get) => {
         for (let step = 1; step <= presets.length; step += 1) {
           const candidate = presets[(index + step) % presets.length]!
           if (!recipe.styleIds.includes(candidate.id)) {
-            return { ...recipe, styleIds: recipe.styleIds.map((id) => (id === styleId ? candidate.id : id)) }
+            return withStyleIds(
+              recipe,
+              recipe.styleIds.map((id) => (id === styleId ? candidate.id : id)),
+            )
           }
         }
         return recipe
@@ -540,7 +599,7 @@ export const useShootStore = create<ShootStore>((set, get) => {
         if (axis === 'portrait') return { ...recipe, portraits: [] }
         if (axis === 'outfit') return { ...recipe, outfits: [] }
         if (axis === 'pose') return { ...recipe, poses: [] }
-        return { ...recipe, styleIds: [] }
+        return withStyleIds(recipe, [])
       })
     },
 

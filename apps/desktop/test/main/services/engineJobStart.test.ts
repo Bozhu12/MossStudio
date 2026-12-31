@@ -225,6 +225,21 @@ describe('startRequestedEngineJob', () => {
     expect(input).not.toHaveProperty('mask')
   })
 
+  it('accepts a style sample under the data root shoot/styles folder as a vision reference and rejects a missing one readably', async () => {
+    resolveCanvasAdapters.mockResolvedValue([])
+    getEngineFeatures.mockResolvedValue({ ...features, visionReferences: true, visionGuidance: true })
+    const sample = put(join(dataRoot(), 'shoot', 'styles', 'realistic', 'images', 'img-0002.png'))
+    await start.startRequestedEngineJob({ ...base, adapters: [], visionReferences: { paths: [sample] } })
+    const input = startEngineJob.mock.calls[0]![0] as Record<string, unknown>
+    expect(input['visionReferences']).toEqual({ paths: [sample] })
+
+    const gone = join(dataRoot(), 'shoot', 'styles', 'realistic', 'images', 'missing.png')
+    await expect(start.startRequestedEngineJob({ ...base, adapters: [], visionReferences: { paths: [gone] } })).rejects.toMatchObject({
+      code: 'E_INPUT_PATH',
+      message: expect.stringContaining('找不到了'),
+    })
+  })
+
   it("refuses another project's picture and never queues the job", async () => {
     const other = put(join(dataRoot(), 'projects', 'project-2', 'assets', 'init.png'))
     await expect(start.startRequestedEngineJob({ ...base, initImage: { path: other, strength: 0.5 } })).rejects.toMatchObject({

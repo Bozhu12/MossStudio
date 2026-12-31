@@ -4,6 +4,7 @@ import { Ipc } from '@shared/channels'
 import { SHOOT_STYLE_PRESETS, randomAppearance, type ShootAxisId } from '@shared/shoot'
 import type { ShootAssetIndexItem } from '@shared/types'
 import { call } from '../../lib/api'
+import { cloverUrl } from '../../lib/clover'
 import { useApp } from '../../store'
 import { assetKeyOf, assetThumbSrc, creditLabel, isSfwItem, poseKeyOf, sourceOfItem, thumbKeyOf } from './assets'
 import { useShootStore } from './shootStore'
@@ -23,7 +24,7 @@ interface StripEntry {
   name: string
   sub: string
   thumb?: string
-  kind: 'asset' | 'pose-text' | 'pose-image' | 'style'
+  kind: 'asset' | 'pose-text' | 'pose-image' | 'style' | 'style-ref'
   assetId?: string
   styleId?: string
 }
@@ -49,6 +50,8 @@ export function AxisStrip({ axis }: { axis: ShootAxisId }): React.JSX.Element {
 
   const label = AXIS_LABELS[axis]
   const sfwOnly = settings?.shootSfwOnly !== false
+  const activeStyleReference =
+    recipe.styleReference && recipe.styleIds.includes(recipe.styleReference.styleId) ? recipe.styleReference : undefined
 
   const cachedThumb = (asset: { sourceId: string; assetId?: string }): string | undefined =>
     asset.assetId ? thumbUrls[thumbKeyOf(asset.sourceId, asset.assetId)] : undefined
@@ -83,15 +86,39 @@ export function AxisStrip({ axis }: { axis: ShootAxisId }): React.JSX.Element {
                 kind: imageThumb ? 'pose-image' : pose.asset ? 'pose-image' : 'pose-text',
               }
             })
-          : recipe.styleIds.map((id) => ({ key: `style:${id}`, name: presetLabel(id), sub: '内置画风', kind: 'style', styleId: id }))
+          : [
+              ...recipe.styleIds.map((id) => ({
+                key: `style:${id}`,
+                name: presetLabel(id),
+                sub: '内置画风',
+                kind: 'style' as const,
+                styleId: id,
+              })),
+              ...(activeStyleReference
+                ? [
+                    {
+                      key: `style-ref:${activeStyleReference.styleId}:${activeStyleReference.imageId}`,
+                      name: `风格参考 ${activeStyleReference.imageId}`,
+                      sub: `${presetLabel(activeStyleReference.styleId)} 样片`,
+                      thumb: cloverUrl(activeStyleReference.path),
+                      kind: 'style-ref' as const,
+                    },
+                  ]
+                : []),
+            ]
 
   function removeEntry(entry: StripEntry): void {
-    if (axis === 'style' && entry.styleId) useShootStore.getState().toggleStyle(entry.styleId)
+    if (entry.kind === 'style-ref') useShootStore.getState().clearStyleReference()
+    else if (axis === 'style' && entry.styleId) useShootStore.getState().toggleStyle(entry.styleId)
     else if (axis === 'portrait' || axis === 'outfit') removeAsset(axis, entry.key)
     else removePose(entry.key)
   }
 
   async function swapEntry(entry: StripEntry): Promise<void> {
+    if (entry.kind === 'style-ref') {
+      setDrawer(true, 'style')
+      return
+    }
     if (axis === 'style' && entry.styleId) {
       replaceStyle(entry.styleId)
       return
@@ -264,6 +291,7 @@ function Thumb({ entry, icon }: { entry: StripEntry; icon: ReactNode }): React.J
 }
 
 function iconFor(axis: ShootAxisId, entry: StripEntry): React.JSX.Element {
+  if (entry.kind === 'style-ref') return <ImageIcon className="size-4" strokeWidth={1.6} />
   if (axis === 'style' || entry.kind === 'style') return <Sparkles className="size-4" strokeWidth={1.6} />
   if (axis === 'pose' && entry.kind === 'pose-text') return <PersonStanding className="size-4" strokeWidth={1.6} />
   return <ImageIcon className="size-4" strokeWidth={1.6} />

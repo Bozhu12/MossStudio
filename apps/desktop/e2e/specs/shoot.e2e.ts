@@ -581,6 +581,8 @@ describe('shoot page', () => {
     await expect(lightbox.locator('[data-style-lightbox-counter]').innerText()).resolves.toBe('第 4 / 4 张')
     await lightbox.getByText('作者：anhao').waitFor()
     await lightbox.getByText('许可：CC0-1.0').waitFor()
+    // Remote style items stay display-only and cannot be sent as a local style reference picture.
+    await expect(lightbox.locator('[data-style-lightbox-use]').isDisabled()).resolves.toBe(true)
 
     await page.keyboard.press('ArrowLeft')
     await expect(lightbox.locator('[data-style-lightbox-counter]').innerText()).resolves.toBe('第 3 / 4 张')
@@ -598,6 +600,98 @@ describe('shoot page', () => {
 
     // Remote category='style' entry was only referenced at runtime, never persisted into local sample list.
     expect(await page.evaluate(() => window.__mock.state.shootStyles.realistic.every((item) => item.source !== 'remote'))).toBe(true)
+  })
+
+  it('sends the chosen style sample as a style reference while runs without one stay unchanged', async () => {
+    const page = await openShoot(app, {
+      theme: 'light',
+      seed: () => {
+        localStorage.removeItem('mossstudio.shoot.recipe.v1')
+        window.__mock.state.shootStyles = {
+          realistic: [1, 2, 3].map((n) => {
+            const id = `img-000${n}`
+            const path = `/fixture/data/shoot/styles/realistic/images/${id}-800x1000.png`
+            return {
+              id,
+              file: `images/${id}.png`,
+              source: 'generated' as const,
+              author: 'moss-infer',
+              license: 'CC0-1.0',
+              createdAt: '2026-12-31',
+              path,
+              url: `clover://local?path=${encodeURIComponent(path)}`,
+            }
+          }),
+        }
+      },
+    })
+    const root = page.locator('[data-page="/shoot"]')
+    const drawer = page.getByRole('dialog', { name: '素材库' })
+
+    // Pick one portrait; the default 写实人像写真 style is already selected.
+    await root.getByRole('button', { name: '选人像' }).click()
+    await drawer.getByRole('button', { name: '选择 人像 01' }).click()
+    await drawer.getByRole('button', { name: '选好了' }).click()
+    await expect.poll(() => drawer.count()).toBe(0)
+
+    // 1) No sample chosen: the engine job carries only the portrait reference, as before.
+    await root.getByRole('button', { name: '开始出片（1 张）' }).click()
+    await expect.poll(() => app.calls('http:POST /api/engine-jobs').then((calls) => calls.length)).toBe(1)
+    const firstBody = (await app.calls<Record<string, unknown>>('http:POST /api/engine-jobs'))[0]!
+    const firstPaths = (firstBody['visionReferences'] as { paths: string[] }).paths
+    expect(firstPaths).toHaveLength(1)
+    expect(firstPaths[0]).toContain('anhao-portrait-001.png')
+    const firstTask = page.locator('[data-shoot-task]').first()
+    await firstTask.waitFor()
+    await expect.poll(() => firstTask.getAttribute('data-task-style-reference')).toBe('')
+    await finishRunningTasks(page)
+    await expect(page.locator('[data-shoot-task][data-task-state="done"]').count()).resolves.toBe(1)
+
+    // 2) Open the style drawer and lightbox; a missing sample file shows a readable error.
+    await root.getByRole('button', { name: '选风格' }).click()
+    await drawer.locator('[data-asset-card="realistic"]').waitFor()
+    await drawer.getByRole('button', { name: '放大查看 写实人像写真 样片' }).click()
+    const lightbox = page.getByRole('dialog', { name: '写实人像写真 · 画风样片' })
+    await lightbox.waitFor()
+    await lightbox.locator('[data-style-lightbox-next]').click()
+    await expect.poll(() => lightbox.locator('[data-style-lightbox-image="img-0002"]').count()).toBe(1)
+    await page.evaluate(() => {
+      window.__mock.state.shootStyleMissingFileIds = ['img-0002']
+    })
+    await lightbox.locator('[data-style-lightbox-use="img-0002"]').click()
+    await page.getByText('样片文件已不在本机上').waitFor()
+    expect(await lightbox.count()).toBe(1)
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mossstudio.shoot.recipe.v1') ?? '{}').styleReference)).toBeUndefined()
+
+    // 3) With the file present, 选用 stores the sample, closes the lightbox and echoes it on the strip and combo row.
+    await page.evaluate(() => {
+      window.__mock.state.shootStyleMissingFileIds = []
+    })
+    await lightbox.locator('[data-style-lightbox-use="img-0002"]').click()
+    await expect.poll(() => lightbox.count()).toBe(0)
+    const samplePath = '/fixture/data/shoot/styles/realistic/images/img-0002-800x1000.png'
+    await expect
+      .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('mossstudio.shoot.recipe.v1') ?? '{}').styleReference))
+      .toMatchObject({ styleId: 'realistic', imageId: 'img-0002', path: samplePath })
+    await drawer.getByRole('button', { name: '选好了' }).click()
+    await expect.poll(() => drawer.count()).toBe(0)
+    await expect(root.locator('[data-axis-item="style-ref:realistic:img-0002"]').count()).resolves.toBe(1)
+    await root.locator('[data-combo-style-reference="img-0002"]').waitFor()
+    await expectVisualRules(page, 'shoot style reference light', AXIS_STRIP_ALLOW)
+    await app.screenshot('shoot-style-reference-light')
+
+    // 4) Starting again sends the style sample as a vision reference and shows it on the task card.
+    await root.getByRole('button', { name: '开始出片（1 张）' }).click()
+    await expect.poll(() => app.calls('http:POST /api/engine-jobs').then((calls) => calls.length)).toBe(2)
+    const secondBody = (await app.calls<Record<string, unknown>>('http:POST /api/engine-jobs'))[1]!
+    const secondPaths = (secondBody['visionReferences'] as { paths: string[] }).paths
+    expect(secondPaths).toHaveLength(2)
+    expect(secondPaths[0]).toContain('anhao-portrait-001.png')
+    expect(secondPaths[1]).toBe(samplePath)
+    const secondTask = page.locator('[data-shoot-task]').first()
+    await secondTask.waitFor()
+    await expect.poll(() => secondTask.getAttribute('data-task-style-reference')).toBe('img-0002')
+    await secondTask.getByText('风格参考 img-0002').waitFor()
   })
 
   it('edits style samples from settings admin entry and updates card cover immediately (dark theme)', async () => {

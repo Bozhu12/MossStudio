@@ -3,6 +3,7 @@ import { isWorkerSamplingKey } from '@shared/remoteWorker'
 import { isSharedModelId } from '@shared/sharedModels'
 import type { JobRecord, JobSampling } from '@shared/types'
 import { codedError } from '../lib/codedError'
+import { paths } from '../lib/paths'
 import { resolveCanvasAdapters } from './adapterResolution'
 import { listControlAdapters } from './controlAdapters'
 import { resolveSharedWeight } from './modelSources'
@@ -82,6 +83,8 @@ export async function startRequestedEngineJob(raw: Record<string, unknown>): Pro
 
   const projectId = text(raw['projectId'])
   const imageRoots = await galleryRoots(settings)
+  // 出片 style samples live under the data root and may be sent as a vision reference picture.
+  imageRoots.push(paths.shootStyles())
   if (projectId && PROJECT_ID_PATTERN.test(projectId)) imageRoots.push(projectAssetsDir(projectId))
   const controlAdapters = (
     await Promise.all(

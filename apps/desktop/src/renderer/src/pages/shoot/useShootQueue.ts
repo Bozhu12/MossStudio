@@ -21,7 +21,7 @@ import {
   type ShootBatch,
 } from '@shared/shoot'
 import { DEFAULT_CONCURRENCY } from '@shared/batchPolicy'
-import type { EngineFeatures, JobRecord } from '@shared/types'
+import type { EngineFeatures, JobRecord, ShootStyleImageReply } from '@shared/types'
 import { call, onEvent } from '../../lib/api'
 import { postEngineJob } from '../../lib/engineJobSubmit'
 import { electronStudioClient } from '../../lib/studioClient'
@@ -253,7 +253,25 @@ export function createShootQueueRunner(deps: ShootQueueDeps = {}): ShootQueueRun
     } catch (error) {
       return { ok: false, message: `准备出片项目失败：${messageOf(error)}` }
     }
-    const recipe = { ...store().recipe, projectId: store().projectId }
+    const storedRecipe = store().recipe
+    let recipe = { ...storedRecipe, projectId: store().projectId }
+    const styleReference = storedRecipe.styleReference
+    if (styleReference && recipe.styleIds.includes(styleReference.styleId)) {
+      try {
+        // Re-resolve at enqueue time so a moved data root or replaced file never leaves a stale path in the batch.
+        const resolved = await call<ShootStyleImageReply>(Ipc.shootStylesImage, {
+          styleId: styleReference.styleId,
+          imageId: styleReference.imageId,
+        })
+        if (resolved.path !== styleReference.path) {
+          const updated = { ...styleReference, path: resolved.path }
+          recipe = { ...recipe, styleReference: updated }
+          store().updateRecipe({ styleReference: updated })
+        }
+      } catch {
+        return { ok: false, message: `风格参考样片「${styleReference.imageId}」找不到了，请重新选用一张样片` }
+      }
+    }
     if (catalogHasLocalPictures(recipe)) {
       return { ok: false, message: '部分素材原图还没下载好，请稍等或重新选择' }
     }
@@ -327,6 +345,7 @@ export function createShootQueueRunner(deps: ShootQueueDeps = {}): ShootQueueRun
       outfits: outfitAsset ? [outfitAsset] : [],
       poses: [],
       styleIds: randomStyle ? [randomStyle.id] : [SHOOT_STYLE_PRESETS[0]!.id],
+      styleReference: undefined,
     })
     return startNewBatch()
   }

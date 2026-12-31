@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { shootBatchSchema, shootRecipeSchema, shootTaskSchema, startBatch } from '@shared/shoot'
 import { expandRecipe } from '@shared/shoot/expand'
 import { MAX_BATCH_TASKS } from '@shared/shoot/model'
 import { asset, makeRecipe } from './helpers'
@@ -71,6 +72,35 @@ describe('expandRecipe', () => {
     const localADup = { ...localA, name: 'same file again' }
     const { tasks } = expandRecipe(makeRecipe({ portraits: [localA, localADup] }))
     expect(tasks).toHaveLength(1)
+  })
+
+  it('leaves tasks unchanged when no style sample is selected and attaches the sample to its own style only', () => {
+    const plain = expandRecipe(makeRecipe({ portraits: [asset('p1')], styleIds: ['realistic'] }), { batchId: 'plain' })
+    expect(plain.tasks[0]!.combo.styleReference).toBeUndefined()
+    expect(plain.tasks[0]!.request.visionReferences.paths).toEqual(['/project/assets/p1.png'])
+
+    const styleReference = { styleId: 'realistic', imageId: 'img-0002', path: '/data/shoot/styles/realistic/images/img-0002.png' }
+    const selected = expandRecipe(makeRecipe({ portraits: [asset('p1')], styleIds: ['realistic', 'anime'], styleReference }), {
+      batchId: 'selected',
+    })
+    const realistic = selected.tasks.filter((task) => task.combo.style.id === 'realistic')
+    const anime = selected.tasks.filter((task) => task.combo.style.id === 'anime')
+    expect(realistic).toHaveLength(1)
+    expect(realistic[0]!.combo.styleReference).toEqual(styleReference)
+    expect(realistic[0]!.request.visionReferences.paths).toEqual(['/project/assets/p1.png', styleReference.path])
+    expect(anime).toHaveLength(1)
+    expect(anime[0]!.combo.styleReference).toBeUndefined()
+    expect(anime[0]!.request.visionReferences.paths).toEqual(['/project/assets/p1.png'])
+  })
+
+  it('freezes the selected style reference in frozen task snapshots and schemas', () => {
+    const styleReference = { styleId: 'realistic', imageId: 'img-0002', path: '/data/shoot/styles/realistic/images/img-0002.png' }
+    const recipe = makeRecipe({ portraits: [asset('p1')], styleIds: ['realistic'], styleReference })
+    const batch = startBatch(recipe, { batchId: 'batch-style' })
+    expect(batch.tasks[0]!.combo.styleReference).toEqual(styleReference)
+    expect(shootBatchSchema.safeParse(batch).success).toBe(true)
+    expect(shootTaskSchema.safeParse(batch.tasks[0]).success).toBe(true)
+    expect(shootRecipeSchema.safeParse(recipe).success).toBe(true)
   })
 
   it('reports Chinese problems when portraits or styles are missing', () => {

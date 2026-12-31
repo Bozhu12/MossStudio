@@ -105,6 +105,7 @@ export function expandRecipe(recipe: ShootRecipe, options: ExpandRecipeOptions =
               ...(outfit ? { outfit: { ...outfit } } : {}),
               ...(pose ? { pose: { ...pose } } : {}),
               style: { ...style },
+              ...(recipe.styleReference?.styleId === style.id ? { styleReference: { ...recipe.styleReference } } : {}),
             }
             total += 1
             if (tasks.length >= MAX_BATCH_TASKS) continue
