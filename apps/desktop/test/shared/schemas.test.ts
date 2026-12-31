@@ -901,6 +901,12 @@ const cases = {
     },
   },
 
+  shootMirrorStart: {
+    valid: {},
+    accepts: { 'CC0 sources only': { sources: ['anhao-portraits', 'shisei-costumes'] } },
+    rejects: { 'too many sources': { sources: Array.from({ length: 9 }, (_, i) => `s-${i}`) }, 'empty source': { sources: [''] } },
+  },
+
   shootStylesList: {
     valid: { styleId: 'realistic' },
     accepts: { 'hyphenated style id': { styleId: 'retro-film' } },
