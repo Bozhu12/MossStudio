@@ -843,4 +843,112 @@ describe('shoot page', () => {
     const calls = await app.calls<{ force?: boolean }>('shoot:asset-index')
     expect(calls.at(-1)).toEqual({ force: true })
   })
+
+  it('offers the CC0 offline pack switch, download, pause/cancel, size limit and clear in 设置 › 功能 › 出片', async () => {
+    const page = await app.open({
+      scenario: 'ready',
+      route: '/settings',
+      theme: 'light',
+      settings: { shootEnabled: true, shootOfflinePackEnabled: false, shootMirrorLimitMb: 512 },
+    })
+    await page.getByRole('navigation', { name: '设置分区' }).getByRole('button', { name: '功能' }).click()
+    const root = page.locator('[data-page="/settings"]')
+    const toggle = root.getByRole('switch', { name: '离线包（CC0 素材离线可用）' })
+    await toggle.waitFor()
+    const start = root.locator('[data-mirror-start]')
+    await start.waitFor()
+    expect(await start.isDisabled()).toBe(true)
+
+    await toggle.click()
+    await expect.poll(() => page.evaluate(() => window.__mock.state.settings.shootOfflinePackEnabled)).toBe(true)
+    expect(await start.isDisabled()).toBe(false)
+    await root
+      .locator('[data-mirror-count]')
+      .getByText(/已下载 0 \/ 1,556 条/)
+      .waitFor()
+
+    // One-click download enters running; pause leaves it paused.
+    await start.click()
+    await expect.poll(() => app.calls('shoot:mirror-start').then((calls) => calls.length)).toBe(1)
+    await expect.poll(() => root.locator('[data-mirror-controls]').getAttribute('data-mirror-state')).toBe('running')
+    await root.locator('[data-mirror-pause]').click()
+    await expect.poll(() => root.locator('[data-mirror-controls]').getAttribute('data-mirror-state')).toBe('paused')
+    await expect.poll(() => app.calls('shoot:mirror-pause').then((calls) => calls.length)).toBe(1)
+    await root.locator('[data-mirror-resume]').waitFor()
+    await root.locator('[data-mirror-cancel]').click()
+    await expect.poll(() => root.locator('[data-mirror-controls]').getAttribute('data-mirror-state')).toBe('idle')
+
+    // Completed pack shows downloaded count and disk usage; clearing asks once and clears.
+    await page.evaluate(() => {
+      const current = window.__mock.state.shootMirror
+      if (!current) throw new Error('missing mock mirror state')
+      window.__mock.state.shootMirror = {
+        ...current,
+        state: 'done',
+        downloaded: 1556,
+        total: 1556,
+        downloadedFiles: 3112,
+        bytes: 248_500_000,
+        catalogSaved: true,
+        sources: current.sources.map((source) => ({ ...source, downloaded: source.total })),
+      }
+    })
+    await expect.poll(() => root.locator('[data-mirror-count]').getAttribute('data-mirror-count')).toBe('1556')
+    await root.getByText(/已下载 1,556 \/ 1,556 条/).waitFor()
+    expect(await root.locator('[data-mirror-bytes]').innerText()).toContain('237 MB')
+
+    const limit = root.getByLabel('离线包体积上限（MB）')
+    await limit.fill('1024')
+    await limit.blur()
+    await expect
+      .poll(() =>
+        app.calls<Partial<Record<string, unknown>>>('settings:update').then((calls) => calls.some((c) => c['shootMirrorLimitMb'] === 1024)),
+      )
+      .toBe(true)
+
+    await root.locator('[data-mirror-clear]').click()
+    const confirm = page.getByRole('dialog', { name: '清理离线包？' })
+    await confirm.getByRole('button', { name: '清理' }).click()
+    await expect.poll(() => app.calls('shoot:mirror-clear').then((calls) => calls.length)).toBe(1)
+    await expect.poll(() => root.locator('[data-mirror-count]').getAttribute('data-mirror-count')).toBe('0')
+    await expectVisualRules(page, 'settings shoot offline pack light')
+    await app.screenshot('shoot-offline-settings-light')
+  })
+
+  it('marks CC0 mirrored items 离线包内 and other sources 需联网, including during the offline fallback notice', async () => {
+    const page = await openShoot(app, {
+      theme: 'light',
+      seed: () => {
+        const mock = window.__mock
+        mock.state.shootIndexStale = true
+        mock.state.shootIndexFallback = 'offline'
+        const mirrored = mock.state.shootIndex.items.find((item) => item.id === 'anhao-portrait-001')
+        if (mirrored) mirrored.offlinePack = true
+        const other = mock.state.shootIndex.items.find((item) => item.id === 'anhao-portrait-002')
+        if (other) other.offlinePack = false
+      },
+    })
+    const root = page.locator('[data-page="/shoot"]')
+    await root.getByRole('button', { name: '选人像' }).click()
+    const drawer = page.getByRole('dialog', { name: '素材库' })
+    const offsetNotice = drawer.locator('[data-offline-fallback]')
+    await offsetNotice.waitFor()
+    expect(await offsetNotice.innerText()).toContain('正在使用本机离线包')
+    expect(await offsetNotice.innerText()).toContain('1,556')
+
+    const offlineCard = drawer.locator('[data-asset-card="anhao-portrait-001"]')
+    await expect.poll(() => offlineCard.getAttribute('data-asset-offline')).toBe('offline')
+    expect(await offlineCard.locator('[data-asset-offline-badge]').innerText()).toBe('离线包内')
+    const onlineCard = drawer.locator('[data-asset-card="anhao-portrait-002"]')
+    await expect.poll(() => onlineCard.getAttribute('data-asset-offline')).toBe('online')
+    expect(await onlineCard.locator('[data-asset-offline-badge]').innerText()).toBe('需联网')
+    await expectVisualRules(page, 'shoot drawer offline badges light', AXIS_STRIP_ALLOW)
+    await app.screenshot('shoot-drawer-offline-badges-light')
+
+    await drawer.locator('[data-drawer-axis="outfit"]').click()
+    const outfitCard = drawer.locator('[data-asset-card="curated-outfit-001"]')
+    await outfitCard.waitFor()
+    await expect.poll(() => outfitCard.getAttribute('data-asset-offline')).toBe('online')
+    expect(await outfitCard.locator('[data-asset-offline-badge]').innerText()).toBe('需联网')
+  })
 })

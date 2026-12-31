@@ -33,7 +33,7 @@ export function CreditsPage(): React.JSX.Element {
       </div>
       <PageHeader
         title="素材来源与许可"
-        description="出片素材来自以下公开图库，软件在运行时按各自许可逐张引用，不打包进安装包、也不做全库镜像。"
+        description="出片素材来自以下公开图库，软件在运行时按各自许可逐张引用，不打包进安装包、也不做全库镜像；只有 CC0 1.0 的 anhao 人像与 Shisei 两个来源允许存本机离线包自用。"
       />
       {stale ? <Notice tone="warn">当前展示的是上次缓存的素材索引，素材列表可能过期。</Notice> : null}
       <Section title="应用的做法" description="这些约定对全部来源生效。">
@@ -54,6 +54,10 @@ export function CreditsPage(): React.JSX.Element {
             title="内置画风预设"
             description="12 个画风预设的文字提示词随软件提供；画风卡片上的样片图保存在本机数据目录或由远端索引运行时引用，不随安装包分发。"
           />
+          <Row
+            title="CC0 离线包边界"
+            description="仅许可为 CC0 1.0 的 anhao 人像（1,499 条）与 Shisei（57 条）可在设置里一键下载到本机数据目录，供断网浏览与导入原图；离线包不随软件、安装包、项目导出或任何分享物分发。其余 4,606 条条款明文禁止批量下载或镜像，始终只远程引用。"
+          />
         </Group>
       </Section>
       {!index && loading ? <LoadingRow label="正在读取素材来源…" /> : null}
@@ -69,7 +73,13 @@ export function CreditsPage(): React.JSX.Element {
           <Group>
             <Row
               title={`许可：${source.license}`}
-              description={source.bulkDownloadAllowed ? source.notes : `${source.notes}（本软件不批量下载此来源）`}
+              description={
+                source.bulkDownloadAllowed
+                  ? source.notes
+                  : source.license === 'CC0-1.0' && (source.id === 'anhao-portraits' || source.id === 'shisei-costumes')
+                    ? `${source.notes}（CC0 1.0：可存入本机离线包自用，不随软件或分享物分发）`
+                    : `${source.notes}（本软件不批量下载或镜像此来源）`
+              }
             >
               <Button tone="ghost" onClick={() => void call(Ipc.openExternal, { url: source.licenseUrl }).catch(() => undefined)}>
                 许可原文

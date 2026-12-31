@@ -39,6 +39,7 @@ import type {
   ProjectDocument,
   Settings,
   ShootAssetIndex,
+  ShootMirrorStatus,
   ShootStyleSample,
   TrainerVersion,
   LoraProfile,
@@ -146,8 +147,10 @@ export interface MockBackendState {
   shootIndex: ShootAssetIndex
   /** When true shoot:asset-index answers the last copy marked stale. */
   shootIndexStale?: boolean
-  /** Offline fallback kind reported while stale (`cache` default, `bundled` = bundled 26-item notice). */
-  shootIndexFallback?: 'cache' | 'bundled'
+  /** Offline fallback kind reported while stale (`cache` default, `bundled` = bundled 26-item notice, `offline` = local CC0 pack). */
+  shootIndexFallback?: 'cache' | 'bundled' | 'offline'
+  /** Local CC0 offline pack state (shoot:mirror-*). */
+  shootMirror?: ShootMirrorStatus
   /** Asset ids whose shoot:asset-fetch kind:'thumb' fails, as a dead address or a rejected host would. */
   shootThumbFailIds?: string[]
   /** Local style sample lists by preset id (shoot:styles-* channels), persisted like manifest.json. */

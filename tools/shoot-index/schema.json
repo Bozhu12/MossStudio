@@ -26,7 +26,11 @@
         "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
         "name": { "type": "string", "minLength": 1 },
         "author": { "type": "string", "minLength": 1 },
-        "license": { "type": "string", "minLength": 1 },
+        "license": {
+          "type": "string",
+          "minLength": 1,
+          "description": "SPDX-style licence id. Only sources with license 'CC0-1.0' (anhao-portraits and shisei-costumes, verified 2026-12-31) may be mirrored into the local self-use offline pack; every other source is referenced at run time only. validate.mjs enforces the hard-coded CC0 whitelist."
+        },
         "licenseUrl": { "type": "string", "pattern": "^https://" },
         "homepage": { "type": "string", "pattern": "^https://" },
         "rating": { "type": "string", "enum": ["sfw", "r18"] },
