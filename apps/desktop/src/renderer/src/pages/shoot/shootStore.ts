@@ -215,8 +215,8 @@ export interface ShootStore {
   assetIndexStale: boolean
   /** Main's last refresh error; set only while the index is stale, so the drawer can say why. */
   assetIndexStaleReason: string | null
-  /** Offline fallback kind: cached full catalog or bundled 26-item index. */
-  assetIndexFallback: 'cache' | 'bundled' | null
+  /** Offline fallback kind: cached full catalog, bundled 26-item index or the local CC0 offline pack. */
+  assetIndexFallback: 'cache' | 'bundled' | 'offline' | null
   /** When main last fetched the index (ISO); a stale copy keeps the time of its last success. */
   assetIndexFetchedAt: string | null
   assetIndexLoading: boolean

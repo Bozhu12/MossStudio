@@ -194,7 +194,7 @@ export function AssetDrawer(): React.JSX.Element {
         open={open}
         onClose={() => setDrawer(false)}
         title="素材库"
-        description="点击卡片选中，再次点击取消。所有远端素材在运行时逐张引用自原站。"
+        description="点击卡片选中，再次点击取消。CC0 来源可存入本机离线包离线使用，其余素材在运行时逐张引用自原站。"
         width="max-w-[640px]"
         footer={
           <>
@@ -209,7 +209,8 @@ export function AssetDrawer(): React.JSX.Element {
       >
         <div className="flex flex-col gap-3">
           <Notice tone="info">
-            素材来自公开图库并在界面标注作者与许可，图片在运行时从原站按需加载、不随软件分发。请按各来源许可范围使用（生成参考、禁止批量下载或镜像等），详情可点每张卡片的「详情」查看。
+            素材来自公开图库并在界面标注作者与许可，图片在运行时从原站按需加载、不随软件分发。只有 CC0 来源（anhao
+            人像、Shisei）可以存入本机离线包并标为「离线包内」，其余来源条款禁止镜像、标为「需联网」。详情可点每张卡片的「详情」查看。
           </Notice>
 
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="素材分类">
@@ -319,8 +320,27 @@ export function AssetDrawer(): React.JSX.Element {
             </span>
           </div>
 
-          {!online ? <Notice tone="warn">当前网络处于离线状态。未缓存的图片缩略图会显示占位图，已下载原图的素材照常使用。</Notice> : null}
-          {stale && assetIndexFallback === 'bundled' ? (
+          {!online ? (
+            <Notice tone="warn">
+              当前网络处于离线状态：标有「离线包内」的 CC0 素材仍可浏览和导入原图；标有「需联网」的素材需要联网后才能使用。
+            </Notice>
+          ) : null}
+          {stale && assetIndexFallback === 'offline' ? (
+            <Notice
+              tone="warn"
+              data-stale-notice
+              data-offline-fallback
+              title="正在使用本机离线包"
+              action={
+                <Button size="xs" onClick={() => void loadIndex(true)}>
+                  重试
+                </Button>
+              }
+            >
+              原站暂时连不上{staleReason ? `（${staleReason}）` : ''}
+              ，现在显示的是本机 CC0 离线包里的 1,556 条素材（anhao 人像与 Shisei）；标有「需联网」的条目需要联网后再看。
+            </Notice>
+          ) : stale && assetIndexFallback === 'bundled' ? (
             <Notice
               tone="warn"
               data-stale-notice
@@ -429,6 +449,7 @@ export function AssetDrawer(): React.JSX.Element {
                       <div
                         key={item.id}
                         data-asset-card={item.id}
+                        data-asset-offline={item.offlinePack ? 'offline' : 'online'}
                         className={cn('flex flex-col overflow-hidden rounded-lg bg-panel', selected && 'outline-2 outline-accent')}
                       >
                         <button
@@ -450,6 +471,9 @@ export function AssetDrawer(): React.JSX.Element {
                               <Check className="size-3.5" strokeWidth={2.4} />
                             </span>
                           ) : null}
+                          <span className="absolute bottom-1.5 left-1.5" data-asset-offline-badge>
+                            <Pill tone={item.offlinePack ? 'ok' : 'accent'}>{item.offlinePack ? '离线包内' : '需联网'}</Pill>
+                          </span>
                           {item.rating === 'r18' ? (
                             <span className="absolute bottom-1.5 right-1.5">
                               <Pill tone="warn">R18</Pill>
@@ -588,7 +612,11 @@ export function AssetDrawer(): React.JSX.Element {
                 ) : null}
               </p>
               {lightbox.attributionNote ? <p className="text-caption text-ink-2">署名说明：{lightbox.attributionNote}</p> : null}
-              <p className="text-caption text-ink-2">本软件在运行时引用该图，不随软件分发。</p>
+              <p className="text-caption text-ink-2">
+                {lightbox.offlinePack
+                  ? '这张图已保存在本机 CC0 离线包内，可离线使用；离线包不随软件或分享物分发。'
+                  : '本软件在运行时引用该图，不随软件分发。'}
+              </p>
             </div>
             <div className="flex flex-wrap gap-2">
               {lightbox.sourceUrl ? (
@@ -667,7 +695,7 @@ function CachedAssetThumb({ sourceId, assetId, name }: { sourceId: string; asset
       {url && !failed ? (
         <img src={url} crossOrigin="anonymous" alt="" onError={() => markThumbFailed(key)} className="size-full object-cover" />
       ) : (
-        <div className="flex size-full flex-col items-center justify-center gap-1.5 p-3 text-center text-ink-2">
+        <div className="flex size-full flex-col items-center justify-center gap-1.5 p-3 text-center text-ink">
           <ImageIcon className="size-6" strokeWidth={1.6} />
           <span className="line-clamp-2 text-caption">{name}</span>
           {failed ? <span className="text-micro text-ink-3">{stale ? '地址可能已失效' : '离线或未加载'}</span> : null}

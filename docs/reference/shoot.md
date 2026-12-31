@@ -1,7 +1,7 @@
 ---
 status: current
-last-verified: 2026-12-31 (7542b1c)
-code: apps/desktop/src/renderer/src/pages/shoot/, apps/desktop/src/renderer/src/pages/Shoot.tsx, apps/desktop/src/shared/shoot/, apps/desktop/src/main/services/shoot.ts, apps/desktop/src/main/services/shootAssets.ts, apps/desktop/src/main/services/shootCatalog.ts, apps/desktop/src/main/services/shootStyles.ts
+last-verified: 2026-12-31 (da341cd)
+code: apps/desktop/src/renderer/src/pages/shoot/, apps/desktop/src/renderer/src/pages/Shoot.tsx, apps/desktop/src/shared/shoot/, apps/desktop/src/shared/shootIndex.ts, apps/desktop/src/main/services/shoot.ts, apps/desktop/src/main/services/shootAssets.ts, apps/desktop/src/main/services/shootCatalog.ts, apps/desktop/src/main/services/shootMirror.ts, apps/desktop/src/main/services/shootStyles.ts
 ---
 
 # 快速出片 (shoot page)
@@ -54,11 +54,23 @@ Other batch channels: `shoot:list` (`Ipc.shootList`) returns `ShootBatch[]`, `sh
   - anhao portrait library (CC0 1.0): free to use one picture at a time as a generation reference, credit appreciated but not required.
   - anhao pose library (`AI-Reference-Only`): free for personal study and AI generation reference; resale or paid distribution is forbidden.
   - ギア 写实服装 / ギア 动漫服装 (`AI-Reference-Only`): free for AI generation reference, credit optional; bulk download, redistribution, mirroring and reposting are forbidden.
-  - Shisei 中国历代 (`CC0-1.0`): AI-generated historical costume reference, attribution requested by the author.
+  - Shisei 中国历代 (`CC0-1.0`): AI-generated historical costume reference; images are dedicated to CC0 1.0 via the repository's `LICENSE-images` (the root `LICENSE` is Apache-2.0 and covers code only), attribution requested by the author.
   - CharaDB 二次元 (CharaDB image terms, not MIT/CC0): free to use without credit, but no redistribution/repost/resale of the images, no real people or minors, and the base model terms also apply.
   - All sources are referenced one picture at a time at run time; the app never bulk-downloads or mirrors them.
 - Generated images do not burn an attribution watermark. The credits for every asset used by a task are frozen into `ShootTask.credits` at enqueue time and shown on the card's detail line.
 - Safe mode (`Settings.shootSfwOnly`, default `true`) hides items and sources whose `rating` is `r18` or `nsfw: true`, in both the drawer and store selection helpers (`canUseAsset`). Turning 安全模式 off opens `AgeGate` (「部分素材仅适合成年人。请确认你已满 18 岁。」). Only 我已满 18 岁 persists `shootAdultConfirmed: true` together with `shootSfwOnly: false`, and the drawer also requires `shootAdultConfirmed === true && shootSfwOnly === false` before showing r18 items.
+
+## CC0 offline pack
+
+仅两个 CC0 1.0 来源允许在本机离线复用：`anhao-portraits`（1,499 条）与 `shisei-costumes`（57 条），共 1,556 条。其余四个来源（`anhao-poses`、`gia-costumes`、`gia-anime-costumes`、`charadb-costumes`）条款明文禁止批量下载 / 镜像，只能远程引用；任何对它们的下载请求都会以 `E_SHOOT_MIRROR_LICENSE` 被拒绝。ADR-0021「CC0 offline pack」一节记录依据与边界，`tools/shoot-index/schema.json` 与 `validate.mjs` 同样校验许可白名单。
+
+- **许可双保险。** 白名单写死在 `shared/shootIndex.ts` 的 `SHOOT_MIRROR_SOURCES`（含许可来源注释：anhao `/guide` 声明 CC0 1.0；Shisei 的图片由仓库 `LICENSE-images` 以 CC0 1.0 释出，仓库根 `LICENSE` 为 Apache-2.0 仅适用代码，且站方要求标注来源），同时要求索引/目录里的 source 声明 `license: 'CC0-1.0'`；`isMirrorSourceAllowed` / `assertMirrorSourceAllowed` 做精确匹配，不做模糊判断。`apps/desktop/resources/shoot-index.json` 与 `tools/shoot-index/index.json` 中这两个 source 均为 `CC0-1.0`。
+- **目录结构（只在用户数据根）。** `<data root>/shoot-mirror/<sourceId>/{thumb,full}/<assetId>.<ext>`，根目录有 `manifest.jsonl`（每行一个文件：`sourceId`、`assetId`、`kind`、`file`、`url`、`etag`、`bytes`、`sha256`、`fetchedAt`、`license`）与 `catalog/portrait-zh.json`、`catalog/costume-shisei-zh.json`。离线包只保存这两个 CC0 目录 JSON，不保存非 CC0 目录；不进仓库、不进安装包、不进项目导出、不随任何分享物分发，界面也不提供导出或复制入口。
+- **下载行为。** `main/services/shootMirror.ts` 为这 1,556 条的 `thumb` 与 `full` 各生成一个请求：并发上限 4，请求开始时间串行预约保证间隔 ≥150 ms，单请求带超时与 `user-agent: MossStudio`。续跑时 manifest 有记录且本地文件大小一致的跳过；失败的文件保留 `<target>.tmp` 并在下次重试，其他文件照常保留，状态为 `error` 并提示失败数量。体积上限由 `Settings.shootMirrorLimitMb` 控制（默认 512 MB，设置范围 64–8192），超限停止且不超限。支持暂停 / 继续 / 取消 / 清理（清理删除整个 `shoot-mirror` 目录）。
+- **离线元数据与取图。** `Settings.shootOfflinePackEnabled`（默认关）打开后，`fetchShootAssetCatalog` 在原站不可达时会合并离线包里的 CC0 目录并返回 `fallback: 'offline'`，抽屉因此仍能列出全部 1,556 条 CC0 素材；索引响应中的条目只在整张原图已下载时带 `offlinePack: true`。非 CC0 条目（来自缓存全量目录或随包兜底）仍列出但 `offlinePack: false`。`fetchShootAsset` 的 `thumb` / `full` 都优先读本机离线包（`full` 仍通过 `importImageBytes` 导入项目 assets），`clover://` 也允许读取 `shoot-mirror` 下的图片扩展名，保证跨域与画布安全；离线包缺失或开关关闭时维持原有 LRU 缓存 / 远程引用逻辑。
+- **界面。** 抽屉每张远端卡片标注「离线包内」或「需联网」；断网提示说明前者可离线浏览和导入，后者需要联网；离线兜底时显示「正在使用本机离线包」通知。设置 › 功能 › 出片新增「离线包（CC0 素材离线可用）」开关、一键下载 / 暂停 / 继续 / 取消 / 清理、已下载条数与占用体积、体积上限设置。
+- **IPC。** `shoot:mirror-status`（无输入 → `ShootMirrorStatus`）、`shoot:mirror-start`（`{ sources?: string[] }` → 状态；非 CC0 来源以 `E_SHOOT_MIRROR_LICENSE` 拒绝）、`shoot:mirror-pause`、`shoot:mirror-cancel`、`shoot:mirror-clear`。状态含 `state`、`total`（1,556）、`downloaded`、`totalFiles`、`downloadedFiles`、`bytes`、`limitBytes`、`sources[]` 与 `catalogSaved`。
+- **测试与实测。** 单测 `apps/desktop/test/main/shoot/shootMirror.test.ts` 覆盖白名单拒绝（非 CC0 请求被拒）、manifest 写入、断点续跑、失败留 `.tmp` 重试、体积上限、并发 ≤4 / 间隔 ≥150 ms、清理与断网从镜像读取并导入原图。
 
 ## Style sample gallery
 

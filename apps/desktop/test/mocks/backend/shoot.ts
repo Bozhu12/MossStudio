@@ -4,7 +4,15 @@
  */
 import { Ipc } from '@shared/channels'
 import { startBatch, type ShootAssetRef, type ShootBatch, type ShootBatchSave, type ShootRecipe } from '@shared/shoot'
-import type { ShootAssetFetchResult, ShootAssetIndex, ShootAssetIndexResponse, ShootStyleSample, ShootStyleSampleList } from '@shared/types'
+import { isShootMirrorSourceId } from '@shared/shootIndex'
+import type {
+  ShootAssetFetchResult,
+  ShootAssetIndex,
+  ShootAssetIndexResponse,
+  ShootMirrorStatus,
+  ShootStyleSample,
+  ShootStyleSampleList,
+} from '@shared/types'
 
 const NOW = '2026-11-01T00:00:00.000Z'
 
@@ -154,14 +162,35 @@ export interface ShootMockState {
   shootIndex: ShootAssetIndex
   /** When true shoot:asset-index marks the returned index as stale (offline fallback). */
   shootIndexStale?: boolean
-  /** Offline fallback kind the mock reports while stale (`cache` default, `bundled` = 26-item fallback notice). */
-  shootIndexFallback?: 'cache' | 'bundled'
+  /** Offline fallback kind the mock reports while stale (`cache` default, `bundled` = 26-item fallback notice, `offline` = local CC0 pack). */
+  shootIndexFallback?: 'cache' | 'bundled' | 'offline'
   /** Asset ids whose kind:'thumb' fetch fails, as a dead address or a rejected host would. */
   shootThumbFailIds?: string[]
   /** Local style sample lists by preset id (shoot:styles-*). */
   shootStyles: Record<string, ShootStyleSample[]>
   /** Files returned by the mock image picker when upload omits `paths`. */
   pickedImages: string[]
+  /** Local CC0 offline pack state (shoot:mirror-*); omitted = derived from settings as idle. */
+  shootMirror?: ShootMirrorStatus
+}
+
+function defaultMirrorStatus(state: ShootMockState): ShootMirrorStatus {
+  const settings = (state as unknown as { settings?: { shootMirrorLimitMb?: number } }).settings
+  const limitMb = settings?.shootMirrorLimitMb ?? 512
+  return {
+    state: 'idle',
+    total: 1556,
+    downloaded: 0,
+    totalFiles: 3112,
+    downloadedFiles: 0,
+    bytes: 0,
+    limitBytes: limitMb * 1024 * 1024,
+    sources: [
+      { id: 'anhao-portraits', name: 'anhao 人像库', total: 1499, downloaded: 0 },
+      { id: 'shisei-costumes', name: 'Shisei 中国历代', total: 57, downloaded: 0 },
+    ],
+    catalogSaved: false,
+  }
 }
 
 type ShootContext = { state: ShootMockState }
@@ -223,6 +252,42 @@ handlers.set(Ipc.shootAssetFetch, (payload, { state }): ShootAssetFetchResult =>
   if (state.shootThumbFailIds?.includes(item.id)) throw new ShootMockError('E_SHOOT_FETCH', '素材下载失败（HTTP 404）')
   const path = `/fixture/data/cache/shoot-assets/thumbs/${item.sourceId}/${item.id}.jpg`
   return { kind, path, url: `clover://local?path=${encodeURIComponent(path)}`, width: 512, height: 512, cached: true }
+})
+
+handlers.set(Ipc.shootMirrorStatus, (_, { state }) => state.shootMirror ?? defaultMirrorStatus(state))
+
+handlers.set(Ipc.shootMirrorStart, (payload, { state }) => {
+  const input = p<{ sources?: string[] }>(payload)
+  for (const sourceId of input.sources ?? []) {
+    if (!isShootMirrorSourceId(sourceId)) {
+      throw new ShootMockError('E_SHOOT_MIRROR_LICENSE', '该素材来源的许可不允许离线镜像（仅 CC0 1.0 的两个来源可离线）')
+    }
+  }
+  const base = state.shootMirror ?? defaultMirrorStatus(state)
+  const settings = (state as unknown as { settings?: { shootMirrorLimitMb?: number } }).settings
+  state.shootMirror = {
+    ...base,
+    state: 'running',
+    limitBytes: (settings?.shootMirrorLimitMb ?? Math.round(base.limitBytes / (1024 * 1024))) * 1024 * 1024,
+  }
+  return state.shootMirror
+})
+
+handlers.set(Ipc.shootMirrorPause, (_, { state }) => {
+  const status = state.shootMirror ?? defaultMirrorStatus(state)
+  if (status.state === 'running') state.shootMirror = { ...status, state: 'paused' }
+  return state.shootMirror
+})
+
+handlers.set(Ipc.shootMirrorCancel, (_, { state }) => {
+  const status = state.shootMirror ?? defaultMirrorStatus(state)
+  state.shootMirror = { ...status, state: 'idle' }
+  return state.shootMirror
+})
+
+handlers.set(Ipc.shootMirrorClear, (_, { state }) => {
+  state.shootMirror = defaultMirrorStatus(state)
+  return state.shootMirror
 })
 
 function styleSampleList(styleId: string, state: ShootMockState): ShootStyleSampleList {

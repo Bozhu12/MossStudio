@@ -1,19 +1,79 @@
 import { integerInRange } from '../../lib/settingsDraft'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Ipc } from '@shared/channels'
+import { SHOOT_MIRROR_LICENSE, SHOOT_MIRROR_TOTAL_ASSETS } from '@shared/shootIndex'
+import type { ShootMirrorStatus } from '@shared/types'
 import { useApp } from '../../store'
-import { Button, Group, Row, Section, Select } from '../../components/ui'
+import { call } from '../../lib/api'
+import { bytes, thousands } from '../../lib/format'
+import { Button, ConfirmDialog, Group, ProgressBar, Row, Section, Select, useToast } from '../../components/ui'
 import { SwitchRow, TextSetting, useSaveSettings } from './fields'
 import { AgeGate } from '../shoot/AgeGate'
 import { StyleSampleManager } from '../shoot/StyleSampleManager'
 
-/** 设置 › 功能 › 出片: concurrency, asset cache cap and safe mode. */
+function sizeText(value: number): string {
+  return value > 0 ? bytes(value) : '0 MB'
+}
+
+const MIRROR_STATE_LABELS: Record<ShootMirrorStatus['state'], string> = {
+  idle: '未开始',
+  running: '正在下载',
+  paused: '已暂停',
+  done: '已完成',
+  error: '已停止',
+}
+
+/** 设置 › 功能 › 出片: concurrency, asset cache cap, CC0 offline pack and safe mode. */
 export function ShootSettings(): React.JSX.Element {
   const settings = useApp((state) => state.settings)!
   const save = useSaveSettings()
   const navigate = useNavigate()
+  const toast = useToast()
   const [ageOpen, setAgeOpen] = useState(false)
   const [samplesOpen, setSamplesOpen] = useState(false)
+  const [mirror, setMirror] = useState<ShootMirrorStatus | null>(null)
+  const [mirrorBusy, setMirrorBusy] = useState(false)
+  const [clearOpen, setClearOpen] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    const load = async (): Promise<void> => {
+      try {
+        const reply = await call<ShootMirrorStatus>(Ipc.shootMirrorStatus)
+        if (alive) setMirror(reply)
+      } catch {
+        // Status polling is best effort; controls still work.
+      }
+    }
+    void load()
+    const timer = setInterval(() => void load(), 700)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [])
+
+  async function mirrorAction(channel: string, payload?: unknown): Promise<void> {
+    if (mirrorBusy) return
+    setMirrorBusy(true)
+    try {
+      const reply = await call<ShootMirrorStatus>(channel, payload)
+      setMirror(reply)
+    } catch (error) {
+      toast.push(error instanceof Error ? error.message : '离线包操作失败', 'error')
+    } finally {
+      setMirrorBusy(false)
+    }
+  }
+
+  const state = mirror?.state ?? 'idle'
+  const downloaded = mirror?.downloaded ?? 0
+  const total = mirror?.total ?? SHOOT_MIRROR_TOTAL_ASSETS
+  const usedBytes = mirror?.bytes ?? 0
+  const limitBytes = mirror?.limitBytes ?? settings.shootMirrorLimitMb * 1024 * 1024
+  const hasPack = downloaded > 0 || usedBytes > 0 || mirror?.catalogSaved === true
+  const controlsDisabled = !settings.shootOfflinePackEnabled || mirrorBusy
 
   return (
     <Section
@@ -59,6 +119,80 @@ export function ShootSettings(): React.JSX.Element {
           inputClassName="w-24"
           onSave={(shootAssetCacheMb) => save({ shootAssetCacheMb })}
         />
+        <SwitchRow
+          title="离线包（CC0 素材离线可用）"
+          description={`只下载许可为 ${SHOOT_MIRROR_LICENSE} 的两个来源（anhao 人像 1,499 条 + Shisei 57 条，共 1,556 条），保存在本机数据目录，不随软件、安装包或分享物分发；其他来源条款禁止镜像，只能联网引用。`}
+          checked={settings.shootOfflinePackEnabled}
+          onChange={(next) => void save({ shootOfflinePackEnabled: next })}
+        />
+        <Row title="CC0 离线包" description="一键下载后断网也能在素材库浏览这 1,556 条、加载缩略图并导入原图；其余素材仍标为「需联网」。">
+          <div className="flex flex-col items-end gap-2" data-mirror-controls data-mirror-state={state}>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {state === 'running' ? (
+                <Button size="xs" data-mirror-pause disabled={mirrorBusy} onClick={() => void mirrorAction(Ipc.shootMirrorPause)}>
+                  暂停
+                </Button>
+              ) : null}
+              {state === 'paused' ? (
+                <Button
+                  size="xs"
+                  data-mirror-resume
+                  disabled={controlsDisabled}
+                  onClick={() => void mirrorAction(Ipc.shootMirrorStart, {})}
+                >
+                  继续
+                </Button>
+              ) : null}
+              {state === 'running' || state === 'paused' ? (
+                <Button
+                  size="xs"
+                  tone="ghost"
+                  data-mirror-cancel
+                  disabled={mirrorBusy}
+                  onClick={() => void mirrorAction(Ipc.shootMirrorCancel)}
+                >
+                  取消
+                </Button>
+              ) : (
+                <Button size="xs" data-mirror-start disabled={controlsDisabled} onClick={() => void mirrorAction(Ipc.shootMirrorStart, {})}>
+                  一键下载
+                </Button>
+              )}
+              <Button size="xs" tone="ghost" data-mirror-clear disabled={mirrorBusy || !hasPack} onClick={() => setClearOpen(true)}>
+                清理
+              </Button>
+            </div>
+            <div className="flex flex-col items-end gap-0.5 text-caption text-ink-2">
+              <span data-mirror-count={downloaded} data-mirror-total={total}>
+                已下载 {thousands(downloaded)} / {thousands(total)} 条 · {MIRROR_STATE_LABELS[state]}
+              </span>
+              <span data-mirror-bytes={usedBytes}>
+                占用 {sizeText(usedBytes)} / {sizeText(limitBytes)}
+              </span>
+              {state === 'running' ? (
+                <div className="w-44">
+                  <ProgressBar value={total > 0 ? downloaded / total : null} label="正在下载 CC0 离线包" />
+                </div>
+              ) : null}
+              {mirror?.error ? (
+                <span role="alert" className="text-caption text-danger" data-mirror-error>
+                  {mirror.error}
+                </span>
+              ) : null}
+            </div>
+          </div>
+        </Row>
+        <TextSetting<number>
+          inline
+          title="离线包体积上限（MB）"
+          description="离线包最多占用多少空间，超过后停止下载，可调大上限后继续（64–8192 MB，默认 512）。"
+          value={settings.shootMirrorLimitMb}
+          validate={integerInRange(64, 8192)}
+          parse={(text) => Number(text)}
+          type="number"
+          inputClassName="w-24"
+          onSave={(shootMirrorLimitMb) => save({ shootMirrorLimitMb })}
+        />
         <Row title="画风样片管理" description="上传、替换、删除、调整顺序和设置封面。样片保存在本机数据目录，不随软件打包。">
           <Button size="xs" onClick={() => setSamplesOpen(true)} data-open-style-manager>
             管理样片
@@ -70,6 +204,17 @@ export function ShootSettings(): React.JSX.Element {
         open={ageOpen}
         onClose={() => setAgeOpen(false)}
         onConfirm={() => useApp.getState().saveSettings({ shootAdultConfirmed: true, shootSfwOnly: false })}
+      />
+      <ConfirmDialog
+        open={clearOpen}
+        title="清理离线包？"
+        description="会删除本机数据目录里的 CC0 离线包素材和目录，不影响项目里已经导入的图片。"
+        confirmLabel="清理"
+        onClose={() => setClearOpen(false)}
+        onConfirm={() => {
+          setClearOpen(false)
+          void mirrorAction(Ipc.shootMirrorClear)
+        }}
       />
     </Section>
   )

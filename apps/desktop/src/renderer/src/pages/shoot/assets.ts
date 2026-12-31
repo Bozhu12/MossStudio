@@ -19,8 +19,8 @@ export interface NormalizedIndexReply {
   fetchedAt?: string
   /** Main's last refresh error; present only on a stale copy. */
   error?: string
-  /** Offline fallback kind from main: cached full catalog or the bundled 26-item index. */
-  fallback?: 'cache' | 'bundled'
+  /** Offline fallback kind from main: cached full catalog, bundled 26-item index or the local CC0 offline pack. */
+  fallback?: 'cache' | 'bundled' | 'offline'
 }
 
 /** Unwraps ShootAssetIndexResponse (or accepts a bare ShootAssetIndex for tests). */
@@ -41,7 +41,9 @@ export function normalizeIndexReply(reply: unknown): NormalizedIndexReply {
     stale: Boolean(wrapped && 'stale' in wrapped ? wrapped.stale : false),
     ...(typeof wrapped?.fetchedAt === 'string' ? { fetchedAt: wrapped.fetchedAt } : {}),
     ...(wrapped?.error ? { error: wrapped.error } : {}),
-    ...(wrapped?.fallback === 'cache' || wrapped?.fallback === 'bundled' ? { fallback: wrapped.fallback } : {}),
+    ...(wrapped?.fallback === 'cache' || wrapped?.fallback === 'bundled' || wrapped?.fallback === 'offline'
+      ? { fallback: wrapped.fallback }
+      : {}),
   }
 }
 
