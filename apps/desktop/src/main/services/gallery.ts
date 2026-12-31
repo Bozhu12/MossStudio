@@ -486,7 +486,10 @@ export function registerGalleryProtocol(): void {
       if (!file) return new Response('Missing path', { status: 400 })
       const settings = getSettings()
       const roots = await galleryRoots(settings)
-      const listed = roots.some((root) => isInside(root, file)) || file === settings.homeBackground
+      // 出片 thumbnails are cached under the data root and shown through clover:// so a canvas reads them untainted.
+      const shootCache = paths.shootAssetCache()
+      const cachedThumb = isInside(shootCache, file) && STUDIO_PICTURE_EXT.has(extname(file).toLowerCase())
+      const listed = roots.some((root) => isInside(root, file)) || file === settings.homeBackground || cachedThumb
       const target = listed ? file : await studioPicturePath(file)
       if (!target) return new Response('Forbidden', { status: 403 })
       const ext = extname(target).toLowerCase()

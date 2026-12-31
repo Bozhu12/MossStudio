@@ -1,0 +1,59 @@
+---
+status: proposed
+date: 2026-12-31
+---
+
+# ADR-0021: Remote asset index and read-only runtime cache pipeline
+
+## Context and problem statement
+
+快速出片 offers portraits, outfits, poses and styles from public galleries, but the source sites forbid bulk downloading, automatic collection, redistribution, rehosting and mirroring. Pictures must stay on the source hosts and load one at a time when a person opens or selects them, while a licence or an entry may need to change or be withdrawn without an app release. Where does the asset metadata live, how does main fetch pictures under those terms, and how do cached thumbnails reach the renderer without tainting a canvas?
+
+## Decision drivers
+
+- Pictures must never be bundled in the installer, the repository, a project file or an export, and no source is downloaded in bulk.
+- Licence, attribution and withdrawal metadata must be updatable without shipping an app release.
+- Only hostnames named by the index may be contacted for pictures; a typo or a misconfigured entry must fail closed.
+- The renderer should not fetch third-party images directly: a directly loaded `<img>` taints the canvas that composes reference sheets and exports.
+- Offline starts should still show the last known asset list and already cached thumbnails, clearly marked as possibly out of date.
+- The cache is read-only from the app's point of view and bounded by a user setting; it is never exported or packed into projects.
+
+## Considered options
+
+1. Bundle a fixed set of pictures and metadata into the installer.
+2. Let the renderer load `<img src="https://...">` straight from each source host and keep metadata in app code.
+3. Publish metadata in a separate index repository, fetch it in main with a mirror chain, ETag and a six-hour cache; fetch allowed thumbnails into an LRU cache under the data root, import originals into project assets, and serve cached pictures through `clover://local?path=`.
+4. Run a background synchroniser that mirrors whole sources into the data root.
+
+## Decision outcome
+
+Chosen option: 3. Option 1 and option 4 redistribute or mirror pictures, which the source terms forbid. Option 2 cannot guarantee the host whitelist, fails offline and taints canvases that read images back.
+
+What holds (as built in this slice):
+
+- **Metadata index.** The index is plain JSON matching the format in `tools/shoot-index/` (`version`, `updatedAt`, top-level `allowedHosts`, `sources[]` with `bulkDownloadAllowed: false`, flat `items[]` referring to a source by `sourceId`). Main validates the shape and cross-field rules (unique ids, known `sourceId`, `nsfw` agreeing with `rating`) before using or caching it. The default URL constants live in `apps/desktop/src/shared/shootIndex.ts`: GitHub Raw (`https://raw.githubusercontent.com/Bozhu12/mossstudio-shoot-index/main/index.json`) and its jsDelivr equivalent. `MOSSSTUDIO_SHOOT_INDEX_URL` overrides the whole chain; after the index repository exists only this constant (or the environment variable) needs changing.
+- **Index fetching and caching.** `main/services/shootAssets.ts` tries jsDelivr and GitHub Raw and then the GitHub mirrors from `main/services/network.ts` (`githubMirrorChain` + `applyGitMirror`); direct network mode keeps GitHub Raw only. Every request uses `AbortSignal.timeout` (15 s for the index, 30 s for pictures). The last valid index is stored with its URL, ETag and fetch time in `<data root>/cache/shoot-index.json`, outside the folder served to the renderer. Freshness is bound to the source URL: the cached copy is reused for at most six hours only while the URL it was actually fetched from is still one of the current candidates (`shootIndexCandidates`: jsDelivr → GitHub Raw → GitHub mirrors, or the single `MOSSSTUDIO_SHOOT_INDEX_URL` override). Changing the override, repository URL, network mode or mirror set so the cached URL leaves the chain makes the cache not fresh and forces an immediate refetch; after the six-hour window a refresh is revalidated with `If-None-Match`. If every candidate fails, the last valid copy is returned with `stale: true` and the error instead of failing, even when its URL is no longer in the chain.
+- **Host whitelist.** Thumbnail and full URLs must be `https:` and their hostname must be listed in the index's `allowedHosts`; anything else fails with `E_SHOOT_HOST` before a request is made.
+- **Thumbnail cache.** Thumbnails land in `<data root>/cache/shoot-assets/thumbs/<sourceId>/<assetId>.<ext>` via a temp file and rename. Files are validated with the existing image header reader; a corrupted cached file is deleted and fetched again. A cache hit refreshes the file's mtime; when the folder exceeds `Settings.shootAssetCacheMb` (default 256 MB), least recently used files are evicted until it fits, never deleting the file just written. The cache is read-only for the rest of the app.
+- **Originals.** `shoot:asset-fetch` with `kind: 'full'` downloads the original once (30 s timeout, capped by `MAX_IMPORT_BYTES`) and calls `importImageBytes(projectId, bytes)`, which stores it under a content hash in the project's assets; repeated imports of the same bytes map to the same file. After that the task request no longer depends on the remote URL.
+- **Serving through `clover`.** `registerGalleryProtocol` in `main/services/gallery.ts` allows picture files under the shoot cache folder in addition to gallery roots and project assets, so thumbnails use the existing `clover://local?path=` URL with `access-control-allow-origin: *` and `crossOrigin="anonymous"`; no new custom scheme is introduced. `shoot:asset-fetch` returns the local path and that `clover://` URL.
+- **IPC surface.** `shoot:asset-index` returns `{ index, stale, fetchedAt, error? }`; `shoot:asset-fetch` takes `{ sourceId, assetId, projectId, kind? }` (default `thumb`) and returns `{ kind, path, url, width?, height?, cached }`. Batch persistence (`shoot:list` / `shoot:save` / `shoot:delete`) lives in `main/services/shoot.ts` and stores full batches under `<data root>/shoot/<id>.json`; main only persists and never changes task state.
+
+### Planned
+
+- The separate repository `Bozhu12/mossstudio-shoot-index` still has to be created and populated from `tools/shoot-index/`; until then the default URL returns 404 and the UI shows the index load error. Switching repositories or branches is a one-line change to `SHOOT_INDEX_URL` or the `MOSSSTUDIO_SHOOT_INDEX_URL` environment variable.
+- SFW filtering and the age gate live in the renderer; the index carries `rating` and `nsfw` so both can derive from it.
+
+### Consequences
+
+- Good: no picture is redistributed by the app or packed into a release; taking an entry down or fixing a licence is an index commit picked up on the next refresh.
+- Good: a canvas can read cached thumbnails back without tainting because all pictures arrive through main and `clover`.
+- Good: offline starts keep the last list and cached thumbnails, marked stale; a broken cache self-heals on the next fetch.
+- Bad: the first thumbnail of an asset needs a network round trip and the UI must show an offline placeholder for uncached items.
+- Bad: the index itself is trusted to define `allowedHosts`; the whitelist protects against typos and stray URLs, not a compromised index repository, so changes there need review.
+
+## More information
+
+- Related: [ADR-0019](0019-shoot-page-and-flat-batches.md) (the `/shoot` page), [ADR-0020](0020-batch-policy-and-task-snapshots.md) (frozen task requests and credits).
+- Code: `apps/desktop/src/shared/shootIndex.ts`, `apps/desktop/src/main/services/shootAssets.ts`, `apps/desktop/src/main/services/shoot.ts`, `apps/desktop/src/main/services/gallery.ts`, `apps/desktop/src/main/ipc.ts`, `apps/desktop/src/main/lib/paths.ts`.
+- Index format and operating rules: `tools/shoot-index/` (`schema.json`, `index.json`, `validate.mjs`) and `docs/reference/shoot-asset-index.md` (delivered with the index slice).

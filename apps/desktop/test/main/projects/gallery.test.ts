@@ -232,6 +232,17 @@ describe('registerGalleryProtocol', () => {
     expect(background.headers.get('content-type')).toBe('image/webp')
   })
 
+  it('serves cached 出片 thumbnails and refuses non-picture files there', async () => {
+    const thumb = put(join(dataRoot(), 'cache', 'shoot-assets', 'thumbs', 'anhao-portraits', 'p1.png'), png(4, 4))
+    const notes = put(join(dataRoot(), 'cache', 'shoot-assets', 'thumbs', 'anhao-portraits', 'notes.txt'), 'x')
+    const serve = await handler()
+    const ok = await serve(new Request(gallery.cloverUrl(thumb)))
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get('content-type')).toBe('image/png')
+    expect(ok.headers.get('access-control-allow-origin')).toBe('*')
+    expect((await serve(new Request(gallery.cloverUrl(notes)))).status).toBe(403)
+  })
+
   it('builds clover:// URLs that round-trip any path', () => {
     const path = '/a b/c&d?.png'
     expect(new URL(gallery.cloverUrl(path)).searchParams.get('path')).toBe(path)

@@ -61,6 +61,7 @@ Decisions are ADRs in [decisions/](decisions/README.md), one per choice, never e
 | Moss Bot unified notebook mode powered by omp RPC | [0018](decisions/0018-moss-bot-mode.md) |
 | 快速出片 on its own rail page as flat batches without `canvasId` | [0019](decisions/0019-shoot-page-and-flat-batches.md), amends [0011](decisions/0011-rail-navigation-and-node-board.md) |
 | Shared batch retry policy, frozen task snapshots and renderer-driven queue | [0020](decisions/0020-batch-policy-and-task-snapshots.md) |
+| Remote 出片 asset index and read-only runtime cache pipeline | [0021](decisions/0021-remote-asset-index-and-read-only-cache.md) |
 | Pose inputs in two phases: reference + text first, control adapters later | [0022](decisions/0022-pose-control-phasing.md) |
 
 ## Records and history

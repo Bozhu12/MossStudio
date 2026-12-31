@@ -88,12 +88,14 @@ import { scenario, type MockBackendState, type ScenarioName } from './scenarios'
 import { addInstallHandlers } from './install'
 import { addTrainingHandlers } from './training'
 import { addModelImportHandlers, finishModelImport } from './modelImport'
+import { addShootHandlers } from './shoot'
 
 export * from './fixtures'
 export * from './scenarios'
 export * from './install'
 export * from './training'
 export * from './modelImport'
+export * from './shoot'
 
 export type CloverBridge = Window['clover']
 
@@ -1463,6 +1465,10 @@ function defaultHandlers(): Map<string, Handler> {
     (code, message) => new MockIpcError(code, message),
   )
   addTrainingHandlers(
+    (channel, handler) => h.set(channel, handler),
+    (code, message) => new MockIpcError(code, message),
+  )
+  addShootHandlers(
     (channel, handler) => h.set(channel, handler),
     (code, message) => new MockIpcError(code, message),
   )

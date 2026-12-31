@@ -111,13 +111,13 @@ export const Ipc = {
   mangaSave: 'manga:save',
   /** 出片 batches (shared/shoot/model.ts): → ShootBatch[] (full batches, for restart reconcile). */
   shootList: 'shoot:list',
-  /** shootBatchSaveSchema -> ShootBatch; main persists only, the renderer owns task state. */
+  /** shootBatchSaveSchema -> ShootBatch; main assigns id/createdAt for a new batch and only persists, the renderer owns task state. */
   shootSave: 'shoot:save',
-  /** `{ id }` removes a saved 出片 batch. */
+  /** `{ id }` removes a saved 出片 batch -> true. */
   shootDelete: 'shoot:delete',
-  /** Fetches or returns the cached remote asset index (ShootAssetIndex). */
+  /** No input -> ShootAssetIndexResponse ({ index, stale, fetchedAt, error? }); stale marks the last cached copy after a failed refresh. */
   shootAssetIndex: 'shoot:asset-index',
-  /** `{ sourceId, assetId, projectId, kind? }` fetches an allowed-host picture into cache or project assets. */
+  /** `{ sourceId, assetId, projectId, kind?: 'thumb' | 'full' }` -> ShootAssetFetchResult ({ kind, path, url, width?, height?, cached }); kind defaults to 'thumb'. */
   shootAssetFetch: 'shoot:asset-fetch',
   /** `{ id }`: removes the series and its pictures. */
   mangaDelete: 'manga:delete',
