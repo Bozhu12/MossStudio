@@ -885,6 +885,12 @@ const cases = {
     rejects: { 'empty id': { id: '' }, 'overlong id': { id: long(121) } },
   },
 
+  shootAssetIndex: {
+    valid: {},
+    accepts: { 'forced reload': { force: true } },
+    rejects: { 'non-boolean force': { force: 'yes' } },
+  },
+
   shootAssetFetch: {
     valid: { sourceId: 'anhao-portraits', assetId: 'p-001', projectId: 'project-1' },
     accepts: { 'thumb fetch': { sourceId: 'anhao-portraits', assetId: 'p-001', projectId: 'project-1', kind: 'thumb' } },
