@@ -21,7 +21,7 @@ export function AccountSection(): React.JSX.Element {
     try {
       await call<boolean>(Ipc.authLogout)
       setAuth(await call<AuthSession>(Ipc.authStatus))
-      navigate('/studio')
+      void navigate('/studio')
     } catch (caught) {
       toast.push(caught instanceof Error ? caught.message : String(caught), 'error')
     } finally {
