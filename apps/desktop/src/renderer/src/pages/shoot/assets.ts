@@ -78,10 +78,28 @@ export function poseKeyOf(pose: ShootPose): string {
   return `${pose.asset ? assetKeyOf(pose.asset) : ''}|${pose.description.trim()}`
 }
 
-/** Picture shown on a thumbnail card: project asset or clover URL, then remote thumbnail. */
-export function assetThumbSrc(asset: { thumb?: string; localPath?: string }): string | undefined {
-  if (asset.thumb) return asset.thumb
-  return asset.localPath ? cloverUrl(asset.localPath) : undefined
+/** Key for a cached thumbnail in `shootStore`, scoped by source so ids never collide. */
+export function thumbKeyOf(sourceId: string, assetId: string): string {
+  return `${sourceId}/${assetId}`
+}
+
+/**
+ * Local picture shown on a selected strip card: project asset via `clover://` or a
+ * thumbnail main already put into cache. Never an origin URL, so the renderer
+ * never bypasses `allowedHosts` or pulls uncached origin pictures into <img>.
+ */
+export function assetThumbSrc(asset: { localPath?: string }, cachedThumbUrl?: string): string | undefined {
+  if (asset.localPath) return cloverUrl(asset.localPath)
+  return cachedThumbUrl
+}
+
+/** Only local/privileged URLs returned by main's cache are allowed in `<img src>` for catalog items. */
+export function localImageUrl(reply: unknown): string | null {
+  if (!reply || typeof reply !== 'object') return null
+  const r = reply as { url?: unknown; path?: unknown }
+  if (typeof r.url === 'string' && /^(?:clover:\/\/|file:\/\/|data:image\/)/i.test(r.url)) return r.url
+  if (typeof r.path === 'string' && r.path.trim()) return cloverUrl(r.path)
+  return null
 }
 
 /** Whether an item or source may be seen while 安全模式 is on. */

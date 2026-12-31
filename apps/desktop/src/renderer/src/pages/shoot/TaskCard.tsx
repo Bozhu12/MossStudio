@@ -1,13 +1,13 @@
 import { Heart, Image as ImageIcon, Maximize2, Send } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { RETRY_BACKOFF_MS } from '@shared/batchPolicy'
 import type { ShootBatch, ShootTask, ShootTaskState } from '@shared/shoot'
 import { cloverUrl } from '../../lib/clover'
 import { openImagePreview } from '../../components/common/ImageLightbox'
 import { Button, IconButton, Pill, ProgressBar, Tag, useToast } from '../../components/ui'
 import { useApp } from '../../store'
 import { useShootStore } from './shootStore'
+import { retryCountdownSeconds } from './logic'
 import type { ShootQueueRunner } from './useShootQueue'
 
 type PillTone = 'neutral' | 'accent' | 'accent-strong' | 'ok' | 'warn' | 'danger'
@@ -29,11 +29,8 @@ function statusLabel(task: ShootTask, nowMs: number): string {
     case 'sending':
     case 'running':
       return '正在画'
-    case 'waiting': {
-      const due = task.retryAt ? Date.parse(task.retryAt) : nowMs + RETRY_BACKOFF_MS
-      const seconds = Number.isFinite(due) ? Math.max(1, Math.ceil((due - nowMs) / 1000)) : RETRY_BACKOFF_MS / 1000
-      return `${seconds} 秒后重试`
-    }
+    case 'waiting':
+      return `${retryCountdownSeconds(task, nowMs)} 秒后重试`
     case 'done':
       return '完成'
     case 'failed':
@@ -55,17 +52,19 @@ export function TaskCard({
   gallery: Array<{ path: string; title?: string }>
   runner: ShootQueueRunner
 }): React.JSX.Element {
-  const [nowMs, setNowMs] = useState(() => Date.now())
+  // Read Date.now() during render so entering `waiting` never paints with a mount-time `nowMs`;
+  // the interval only asks React to re-render once a second while a countdown is showing.
+  const [, bumpClock] = useState(0)
   const toggleKept = useShootStore((state) => state.toggleKept)
   const toast = useToast()
   const navigate = useNavigate()
 
   useEffect(() => {
     if (task.state !== 'waiting') return
-    setNowMs(Date.now())
-    const timer = setInterval(() => setNowMs(Date.now()), 1000)
+    const timer = setInterval(() => bumpClock((value) => value + 1), 1000)
     return () => clearInterval(timer)
   }, [task.state])
+  const nowMs = Date.now()
 
   const output = task.outputs?.length ? task.outputs[task.outputs.length - 1]! : undefined
   const portraitName = task.combo.portrait.name || '人像'

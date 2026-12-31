@@ -15,11 +15,20 @@ import {
   type ShootPose,
   type ShootRecipe,
 } from '@shared/shoot'
-import type { ShootAssetIndex, ShootAssetIndexItem, ShootAssetIndexResponse } from '@shared/types'
+import type { ShootAssetFetchResult, ShootAssetIndex, ShootAssetIndexItem, ShootAssetIndexResponse } from '@shared/types'
 import { ApiError, call } from '../../lib/api'
 import { electronStudioClient } from '../../lib/studioClient'
 import { useApp } from '../../store'
-import { assetKeyOf, assetRefFromItem, localPathFromFetchReply, normalizeIndexReply, poseKeyOf, sourceOfItem } from './assets'
+import {
+  assetKeyOf,
+  assetRefFromItem,
+  localImageUrl,
+  localPathFromFetchReply,
+  normalizeIndexReply,
+  poseKeyOf,
+  sourceOfItem,
+  thumbKeyOf,
+} from './assets'
 
 /**
  * Zustand store of 快速出片. Holds the live recipe (four axes, copies, draft
@@ -95,6 +104,64 @@ const pendingSaves = new Map<string, ShootBatch>()
 const revisions = new Map<string, number>()
 /** Batch ids main already knows; only these may be sent as `shoot:save` `id`. */
 const persistedIds = new Set<string>()
+let projectPromise: Promise<string> | null = null
+
+/** Max concurrent `shoot:asset-fetch` (`kind: 'thumb'`) calls so opening the drawer never floods main or the network. */
+export const SHOOT_THUMB_CONCURRENCY = 4
+
+interface ThumbJob {
+  sourceId: string
+  assetId: string
+  key: string
+}
+
+const thumbQueue: ThumbJob[] = []
+const thumbQueued = new Set<string>()
+const thumbInFlight = new Set<string>()
+const thumbIdleWaiters: Array<() => void> = []
+
+function drainThumbQueue(): void {
+  while (thumbInFlight.size < SHOOT_THUMB_CONCURRENCY && thumbQueue.length) {
+    const job = thumbQueue.shift()!
+    thumbQueued.delete(job.key)
+    thumbInFlight.add(job.key)
+    void runThumbJob(job)
+  }
+}
+
+async function runThumbJob(job: ThumbJob): Promise<void> {
+  try {
+    const projectId = await useShootStore.getState().ensureProjectId()
+    const reply = await call<ShootAssetFetchResult>(Ipc.shootAssetFetch, {
+      sourceId: job.sourceId,
+      assetId: job.assetId,
+      projectId,
+      kind: 'thumb',
+    })
+    const url = localImageUrl(reply)
+    if (!url) throw new Error('thumb cache returned no local url')
+    useShootStore.setState((state) => ({
+      thumbUrls: { ...state.thumbUrls, [job.key]: url },
+    }))
+  } catch {
+    // Whitelist rejection, offline or cache failure: placeholder only, never item.thumb direct.
+    useShootStore.setState((state) => ({
+      thumbFailed: { ...state.thumbFailed, [job.key]: true },
+    }))
+  } finally {
+    thumbInFlight.delete(job.key)
+    drainThumbQueue()
+    if (!thumbQueue.length && !thumbInFlight.size) {
+      for (const resolve of thumbIdleWaiters.splice(0)) resolve()
+    }
+  }
+}
+
+/** Resolves when every queued or in-flight thumbnail fetch has settled (used by tests). */
+export function whenShootThumbsIdle(): Promise<void> {
+  if (!thumbQueue.length && !thumbInFlight.size) return Promise.resolve()
+  return new Promise((resolve) => thumbIdleWaiters.push(resolve))
+}
 
 function bumpRevision(batchId: string): number {
   const next = (revisions.get(batchId) ?? 0) + 1
@@ -141,6 +208,12 @@ export interface ShootStore {
   assetIndexError: string | null
   fetchingKeys: string[]
   assetError: string | null
+  /** Cached `clover://` thumbnail URLs by `thumbKeyOf(sourceId, id)` (only URLs main returned from cache). */
+  thumbUrls: Record<string, string>
+  /** Items whose `kind: 'thumb'` fetch failed; shown as placeholders, never retried from the origin URL directly. */
+  thumbFailed: Record<string, boolean>
+  requestThumbs: (items: Array<Pick<ShootAssetIndexItem, 'sourceId' | 'id'>>) => void
+  markThumbFailed: (key: string) => void
 
   setProjectId: (projectId: string) => void
   ensureProjectId: () => Promise<string>
@@ -269,6 +342,8 @@ export const useShootStore = create<ShootStore>((set, get) => {
     assetIndexError: null,
     fetchingKeys: [],
     assetError: null,
+    thumbUrls: {},
+    thumbFailed: {},
 
     setProjectId(projectId) {
       if (!projectId) return
@@ -280,18 +355,26 @@ export const useShootStore = create<ShootStore>((set, get) => {
       set((state) => ({ projectId, recipe: { ...state.recipe, projectId } }))
     },
 
-    async ensureProjectId() {
+    ensureProjectId() {
       const current = get().projectId
-      if (current) return current
-      const projects = await electronStudioClient.listProjects()
-      const existing = projects.find((project) => project.name === SHOOT_PROJECT_NAME)
-      if (existing) {
-        get().setProjectId(existing.id)
-        return existing.id
+      if (current) return Promise.resolve(current)
+      // Concurrent thumb/full fetches share one in-flight lookup so they never create duplicate 出片 projects.
+      if (!projectPromise) {
+        projectPromise = (async () => {
+          const projects = await electronStudioClient.listProjects()
+          const existing = projects.find((project) => project.name === SHOOT_PROJECT_NAME)
+          if (existing) {
+            get().setProjectId(existing.id)
+            return existing.id
+          }
+          const created = await electronStudioClient.saveProject({ name: SHOOT_PROJECT_NAME, canvases: [] })
+          get().setProjectId(created.id)
+          return created.id
+        })().finally(() => {
+          projectPromise = null
+        })
       }
-      const created = await electronStudioClient.saveProject({ name: SHOOT_PROJECT_NAME, canvases: [] })
-      get().setProjectId(created.id)
-      return created.id
+      return projectPromise
     },
 
     updateRecipe(patch) {
@@ -418,6 +501,7 @@ export const useShootStore = create<ShootStore>((set, get) => {
           assetIndex: normalized.index,
           assetIndexStale: normalized.stale,
           assetIndexLoading: false,
+          thumbFailed: {},
         })
       } catch (error) {
         set({
@@ -429,6 +513,27 @@ export const useShootStore = create<ShootStore>((set, get) => {
 
     clearAssetError() {
       set({ assetError: null })
+    },
+
+    requestThumbs(items) {
+      const state = get()
+      let added = false
+      for (const item of items) {
+        if (!item.sourceId || !item.id) continue
+        const key = thumbKeyOf(item.sourceId, item.id)
+        if (state.thumbUrls[key] || state.thumbFailed[key]) continue
+        if (thumbQueued.has(key) || thumbInFlight.has(key)) continue
+        thumbQueued.add(key)
+        thumbQueue.push({ sourceId: item.sourceId, assetId: item.id, key })
+        added = true
+      }
+      if (added) drainThumbQueue()
+    },
+
+    markThumbFailed(key) {
+      set((state) => ({
+        thumbFailed: { ...state.thumbFailed, [key]: true },
+      }))
     },
 
     setDrawer(open, axis) {
