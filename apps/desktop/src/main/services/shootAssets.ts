@@ -229,19 +229,24 @@ async function requestIndex(url: string, etag: string | null, timeoutMs: number)
 
 /**
  * Returns the remote asset index, cached for at most six hours with an ETag.
- * When every candidate fails and a previous valid copy exists, returns that
- * copy with `stale: true` and the last error instead of failing.
+ * Freshness is bound to the source URL: a cached copy is fresh only while the
+ * URL it was actually fetched from is still one of the current candidates
+ * (changing `MOSSSTUDIO_SHOOT_INDEX_URL`, the repository URL, network mode or
+ * mirror chain therefore forces a refresh). When every candidate fails and a
+ * previous valid copy exists, returns that copy with `stale: true` and the last
+ * error instead of failing, even if its URL is no longer a candidate.
  */
 export async function fetchShootAssetIndex(options: ShootAssetOptions = {}): Promise<ShootAssetIndexResponse> {
   const settings = options.settings ?? getSettings()
   const timeoutMs = options.indexTimeoutMs ?? SHOOT_INDEX_TIMEOUT_MS
   const now = options.now?.() ?? Date.now()
   const cache = readIndexCache()
-  if (!options.force && cache && now - Date.parse(cache.fetchedAt) < SHOOT_INDEX_MAX_AGE_MS) {
+  const candidates = shootIndexCandidates(settings)
+  if (!options.force && cache && candidates.includes(cache.url) && now - Date.parse(cache.fetchedAt) < SHOOT_INDEX_MAX_AGE_MS) {
     return { index: cache.index, stale: false, fetchedAt: cache.fetchedAt }
   }
   let lastError: unknown
-  for (const url of shootIndexCandidates(settings)) {
+  for (const url of candidates) {
     try {
       const attempt = await requestIndex(url, cache?.url === url ? cache.etag : null, timeoutMs)
       if (attempt.notModified) {

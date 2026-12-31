@@ -10,6 +10,7 @@ import { shootIndexFixture } from '../../mocks/backend/shoot'
 
 const dataRoot = useTempDataRoot()
 const INDEX_URL = 'https://index.test/index.json'
+const ALT_INDEX_URL = 'https://alt-index.test/index.json'
 const settings = settingsFixture({ networkMode: 'direct', shootAssetCacheMb: 256 })
 
 function png(width: number, height: number, tag = 0): Buffer {
@@ -91,6 +92,53 @@ describe('shoot index fetching', () => {
     expect(fallback.index).toEqual(index)
     expect(fallback.fetchedAt).toBe(first.fetchedAt)
     expect(fallback.error).toContain('offline')
+  })
+
+  it('refetches immediately when the cached url is no longer in the current candidate chain', async () => {
+    const firstIndex = shootIndexFixture()
+    const secondIndex = shootIndexFixture({ updatedAt: '2027-01-01' })
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input)
+      if (url === INDEX_URL) return jsonResponse(firstIndex)
+      if (url === ALT_INDEX_URL) return jsonResponse(secondIndex)
+      throw new Error(`unexpected fetch ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const now = (): number => 1_000_000
+    const first = await fetchShootAssetIndex({ settings, now })
+    expect(first.index).toEqual(firstIndex)
+    vi.stubEnv(SHOOT_INDEX_URL_ENV, ALT_INDEX_URL)
+    const second = await fetchShootAssetIndex({ settings, now })
+    expect(second).toMatchObject({ stale: false, index: secondIndex })
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([INDEX_URL, ALT_INDEX_URL])
+  })
+
+  it('keeps using the fresh cache while the cached url stays in the candidate chain', async () => {
+    const index = shootIndexFixture()
+    const fetchMock = stub(index, () => png(8, 8))
+    const now = (): number => 1_000_000
+    const first = await fetchShootAssetIndex({ settings, now })
+    const second = await fetchShootAssetIndex({ settings, now })
+    expect(first.stale).toBe(false)
+    expect(second).toMatchObject({ stale: false, index })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back to the old cached copy marked stale when the url changed and the refresh fails', async () => {
+    const oldIndex = shootIndexFixture()
+    stub(oldIndex, () => png(8, 8))
+    const now = (): number => 1_000_000
+    const first = await fetchShootAssetIndex({ settings, now })
+    vi.stubEnv(SHOOT_INDEX_URL_ENV, ALT_INDEX_URL)
+    const failed = vi.fn(async (_input: string | URL | Request) => {
+      throw new Error('offline')
+    })
+    vi.stubGlobal('fetch', failed)
+    const fallback = await fetchShootAssetIndex({ settings, now })
+    expect(fallback).toMatchObject({ stale: true, index: oldIndex, fetchedAt: first.fetchedAt })
+    expect(fallback.error).toContain('offline')
+    expect(failed).toHaveBeenCalledTimes(1)
+    expect(String(failed.mock.calls[0]![0])).toBe(ALT_INDEX_URL)
   })
 
   it('fails with E_SHOOT_INDEX when offline and nothing is cached', async () => {
