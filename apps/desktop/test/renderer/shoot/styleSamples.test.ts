@@ -153,6 +153,22 @@ describe('shootStore style sample actions', () => {
     expect(useShootStore.getState().recipe.styleReference).toBeUndefined()
   })
 
+  it('clears the style reference when its style is replaced or the style axis is cleared', async () => {
+    resetRecipe()
+    backend.state.shootStyles.realistic = [localSample('img-0002')]
+    await useShootStore.getState().loadStyleSamples('realistic')
+    await useShootStore.getState().selectStyleSample('realistic', 'img-0002')
+
+    useShootStore.getState().replaceStyle('realistic')
+    expect(useShootStore.getState().recipe.styleIds).not.toContain('realistic')
+    expect(useShootStore.getState().recipe.styleReference).toBeUndefined()
+
+    await useShootStore.getState().selectStyleSample('realistic', 'img-0002')
+    useShootStore.getState().clearAxis('style')
+    expect(useShootStore.getState().recipe.styleIds).toEqual([])
+    expect(useShootStore.getState().recipe.styleReference).toBeUndefined()
+  })
+
   it('loads once, uploads (immediately visible), sets cover, reorders and deletes', async () => {
     backend.state.shootStyles.realistic = [localSample('img-0001'), localSample('img-0002')]
     const store = useShootStore.getState()
