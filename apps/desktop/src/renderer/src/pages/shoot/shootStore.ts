@@ -208,9 +208,17 @@ export interface ShootStore {
   drawerOpen: boolean
   drawerAxis: ShootAxisId
   drawerSearch: string
+  /** Selected secondary-category chip (dimension id + raw value), reset on axis/search change. */
+  drawerFacet: { dim: string; value: string } | null
 
   assetIndex: ShootAssetIndex | null
   assetIndexStale: boolean
+  /** Main's last refresh error; set only while the index is stale, so the drawer can say why. */
+  assetIndexStaleReason: string | null
+  /** Offline fallback kind: cached full catalog or bundled 26-item index. */
+  assetIndexFallback: 'cache' | 'bundled' | null
+  /** When main last fetched the index (ISO); a stale copy keeps the time of its last success. */
+  assetIndexFetchedAt: string | null
   assetIndexLoading: boolean
   assetIndexError: string | null
   fetchingKeys: string[]
@@ -249,12 +257,13 @@ export interface ShootStore {
   clearAxis: (axis: ShootAxisId) => void
 
   toggleCatalogItem: (item: ShootAssetIndexItem) => Promise<'added' | 'removed' | 'failed'>
-  loadAssetIndex: () => Promise<void>
+  loadAssetIndex: (force?: boolean) => Promise<void>
   clearAssetError: () => void
 
   setDrawer: (open: boolean, axis?: ShootAxisId) => void
   setDrawerAxis: (axis: ShootAxisId) => void
   setDrawerSearch: (search: string) => void
+  setDrawerFacet: (facet: { dim: string; value: string } | null) => void
   selectBatch: (id: string | null) => void
 
   addBatch: (batch: ShootBatch, options?: { alreadySaved?: boolean }) => void
@@ -334,8 +343,9 @@ export const useShootStore = create<ShootStore>((set, get) => {
       }))
     } catch {
       // Full pictures are required at enqueue time (design 3.1); drop the failed pick and say why.
+      // A stale index usually means the picture's address no longer exists, which is not a network problem.
       changeRecipe((recipe) => removeByAssetKey(recipe, key))
-      set({ assetError: '素材下载失败，请检查网络' })
+      set({ assetError: get().assetIndexStale ? '素材下载失败：素材列表已过期，这张图的地址可能已失效' : '素材下载失败，请检查网络' })
     } finally {
       set((state) => ({ fetchingKeys: state.fetchingKeys.filter((entry) => entry !== key) }))
     }
@@ -352,9 +362,13 @@ export const useShootStore = create<ShootStore>((set, get) => {
     drawerOpen: false,
     drawerAxis: 'portrait',
     drawerSearch: '',
+    drawerFacet: null,
 
     assetIndex: null,
     assetIndexStale: false,
+    assetIndexStaleReason: null,
+    assetIndexFallback: null,
+    assetIndexFetchedAt: null,
     assetIndexLoading: false,
     assetIndexError: null,
     fetchingKeys: [],
@@ -555,15 +569,18 @@ export const useShootStore = create<ShootStore>((set, get) => {
       return 'added'
     },
 
-    async loadAssetIndex() {
+    async loadAssetIndex(force = false) {
       if (get().assetIndexLoading) return
       set({ assetIndexLoading: true, assetIndexError: null })
       try {
-        const reply = await call<ShootAssetIndexResponse>(Ipc.shootAssetIndex)
+        const reply = await call<ShootAssetIndexResponse>(Ipc.shootAssetIndex, force ? { force: true } : undefined)
         const normalized = normalizeIndexReply(reply)
         set({
           assetIndex: normalized.index,
           assetIndexStale: normalized.stale,
+          assetIndexStaleReason: normalized.stale ? (normalized.error ?? null) : null,
+          assetIndexFallback: normalized.stale ? (normalized.fallback ?? null) : null,
+          assetIndexFetchedAt: normalized.fetchedAt ?? null,
           assetIndexLoading: false,
           thumbFailed: {},
         })
@@ -601,15 +618,23 @@ export const useShootStore = create<ShootStore>((set, get) => {
     },
 
     setDrawer(open, axis) {
-      set((state) => ({ drawerOpen: open, drawerAxis: axis ?? state.drawerAxis, ...(open ? { drawerSearch: '' } : {}) }))
+      set((state) => ({
+        drawerOpen: open,
+        drawerAxis: axis ?? state.drawerAxis,
+        ...(open ? { drawerSearch: '', drawerFacet: null } : {}),
+      }))
     },
 
     setDrawerAxis(axis) {
-      set({ drawerAxis: axis, drawerSearch: '' })
+      set({ drawerAxis: axis, drawerSearch: '', drawerFacet: null })
     },
 
     setDrawerSearch(search) {
       set({ drawerSearch: search })
+    },
+
+    setDrawerFacet(facet) {
+      set({ drawerFacet: facet })
     },
 
     selectBatch(id) {
