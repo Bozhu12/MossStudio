@@ -247,8 +247,8 @@ describe('shoot page', () => {
     await selectBasicMatrix(page, 2)
     await root.getByRole('button', { name: '开始出片（4 张）' }).click()
 
-    await expect(page.locator('[data-task-state="running"]').count()).resolves.toBe(3)
-    await expect(page.locator('[data-task-state="queued"]').count()).resolves.toBe(1)
+    await expect.poll(() => page.locator('[data-task-state="running"]').count()).toBe(3)
+    await expect.poll(() => page.locator('[data-task-state="queued"]').count()).toBe(1)
 
     const queueSection = root.locator('section[aria-label="出片队列"]')
     await queueSection.getByRole('button', { name: '暂停', exact: true }).click()
