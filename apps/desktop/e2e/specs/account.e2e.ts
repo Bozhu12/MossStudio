@@ -1,0 +1,161 @@
+/**
+ * Email-code login and the admin page: logging in with a code from the
+ * (mocked) main process, the local owner opening admin settings without
+ * logging in, and the admin tabs for users, system config (secrets masked,
+ * blank keeps the stored value) and guide content with its local image.
+ */
+import { describe, expect, it } from 'vitest'
+import type { Page } from 'playwright-core'
+import { useApp } from '../support/app'
+import type { MockAccountState } from '../../test/mocks/backend/account'
+
+const rail = (page: Page) => page.getByRole('navigation', { name: '主导航' })
+
+describe('account login and admin', () => {
+  const app = useApp()
+
+  it('logs in with an email code and keeps the admin page away from non-admins', async () => {
+    const page = await app.open({ scenario: 'signedOut', route: '/studio', theme: 'dark', defer: true })
+    await page.evaluate(() => {
+      window.__mock.state.account.owner = false
+      window.__mock.state.account.session = { ...window.__mock.state.account.session, owner: false, isAdmin: false }
+    })
+    await app.start()
+    await expect.poll(() => page.getByRole('heading', { name: '登录 MossStudio' }).isVisible()).toBe(true)
+    expect(await page.getByRole('button', { name: '本机管理设置' }).count()).toBe(0)
+    expect(await page.getByRole('button', { name: '发送验证码' }).isDisabled()).toBe(true)
+
+    await page.getByLabel('邮箱').fill('friend@example.com')
+    await page.getByRole('button', { name: '发送验证码' }).click()
+    await expect.poll(() => page.getByText(/验证码已发送到 friend@example.com/).isVisible()).toBe(true)
+    expect(await app.calls('account:start')).toEqual([{ email: 'friend@example.com' }])
+
+    await page.getByLabel(/验证码（6 位数字）/).fill('000000')
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await expect.poll(() => page.getByText('验证码不正确，请检查后重试').isVisible()).toBe(true)
+
+    await page.getByLabel(/验证码（6 位数字）/).fill('123456')
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await expect.poll(() => rail(page).isVisible()).toBe(true)
+    const session = await page.evaluate(() => window.__mock.state.account.session)
+    expect(session).toMatchObject({ authenticated: true, email: 'friend@example.com', isAdmin: false })
+    expect(session.projectId).toMatch(/^user-friend-/)
+    expect(await rail(page).getByRole('button', { name: '管理' }).count()).toBe(0)
+  })
+
+  it('lets the local owner enter with one click and explains a missing mail configuration', async () => {
+    const page = await app.open({ scenario: 'signedOut', route: '/studio', theme: 'light' })
+    await expect.poll(() => page.getByRole('heading', { name: '登录 MossStudio' }).isVisible()).toBe(true)
+    expect(await page.getByRole('button', { name: '本机使用（免登录）' }).isVisible()).toBe(true)
+
+    await page.evaluate(() => {
+      window.__mock.state.account.sendError = '尚未完成发件配置：请在管理页「系统配置」填写 smtp.user、smtp.pass 后重试'
+    })
+    await page.getByLabel('邮箱').fill('me@example.com')
+    await page.getByRole('button', { name: '发送验证码' }).click()
+    await expect.poll(() => page.getByText(/尚未完成发件配置/).isVisible()).toBe(true)
+
+    await page.getByRole('button', { name: '本机使用（免登录）' }).click()
+    await expect.poll(() => rail(page).isVisible()).toBe(true)
+    expect(await rail(page).getByRole('button', { name: '管理' }).isVisible()).toBe(true)
+    expect(await page.evaluate(() => window.__mock.state.account.session)).toMatchObject({
+      authenticated: true,
+      owner: true,
+      isAdmin: true,
+      projectId: 'owner-local',
+    })
+  })
+
+  it('lets the local owner open admin settings without logging in and return to login', async () => {
+    const page = await app.open({ scenario: 'signedOut', route: '/studio', theme: 'light' })
+    await expect.poll(() => page.getByRole('heading', { name: '登录 MossStudio' }).isVisible()).toBe(true)
+    await page.getByRole('button', { name: '本机管理设置' }).click()
+    await expect.poll(() => page.getByRole('heading', { name: '管理' }).isVisible()).toBe(true)
+    expect(await rail(page).count()).toBe(0)
+
+    await page.getByRole('tab', { name: '系统配置' }).click()
+    await page.getByLabel('smtp.user 的值').fill('owner@qq.com')
+    await page.getByRole('button', { name: '保存 smtp.user' }).click()
+    await expect.poll(() => app.calls('admin:config-save')).toEqual([{ key: 'smtp.user', value: 'owner@qq.com' }])
+    expect(
+      await page.evaluate(() => (window.__mock.state.account as MockAccountState).config.find((item) => item.key === 'smtp.user')?.value),
+    ).toBe('owner@qq.com')
+
+    await page.getByRole('button', { name: '返回登录' }).click()
+    await expect.poll(() => page.getByRole('heading', { name: '登录 MossStudio' }).isVisible()).toBe(true)
+  })
+
+  it('shows users, edits masked config and edits guide content with its local image', async () => {
+    const page = await app.open({ scenario: 'ready', route: '/admin', theme: 'light' })
+    await expect.poll(() => page.getByRole('heading', { name: '管理' }).isVisible()).toBe(true)
+
+    // Users: list and usage, no user pictures.
+    await expect.poll(() => page.getByText('owner@example.com').isVisible()).toBe(true)
+    expect(await page.getByText('friend@example.com').isVisible()).toBe(true)
+    expect(await page.getByText(/12 张图/).isVisible()).toBe(true)
+    expect(await page.getByText(/待验证/).isVisible()).toBe(true)
+    await app.screenshot('admin-users-light')
+
+    // System config: secrets masked, blank keeps the stored value, edits write back.
+    await page.getByRole('tab', { name: '系统配置' }).click()
+    await expect.poll(() => page.getByLabel('smtp.host 的值').isVisible()).toBe(true)
+    expect(await page.getByLabel('smtp.host 的值').inputValue()).toBe('smtp.qq.com')
+    const passInput = page.getByLabel('smtp.pass 的值')
+    expect(await passInput.getAttribute('type')).toBe('password')
+    expect(await passInput.inputValue()).toBe('')
+    expect(await passInput.getAttribute('placeholder')).toContain('已配置')
+    expect(await page.getByRole('button', { name: '保存 smtp.pass' }).isDisabled()).toBe(true)
+
+    await page.getByLabel('smtp.from 的值').fill('new-from@qq.com')
+    await page.getByRole('button', { name: '保存 smtp.from' }).click()
+    await expect.poll(() => app.calls('admin:config-save')).toEqual([{ key: 'smtp.from', value: 'new-from@qq.com' }])
+    expect(
+      await page.evaluate(() => (window.__mock.state.account as MockAccountState).config.find((item) => item.key === 'smtp.from')?.value),
+    ).toBe('new-from@qq.com')
+
+    await passInput.fill('new-auth-code')
+    await page.getByRole('button', { name: '保存 smtp.pass' }).click()
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window.__mock.state.account as MockAccountState).config.find((item) => item.key === 'smtp.pass')?.configured === true,
+        ),
+      )
+      .toBe(true)
+    expect(await passInput.inputValue()).toBe('')
+    await app.screenshot('admin-config-light')
+
+    // Guide content: preview the local image, edit, create and replace the image.
+    await page.getByRole('tab', { name: '引导内容' }).click()
+    await expect.poll(() => page.getByLabel('标题').isVisible()).toBe(true)
+    expect(await page.getByLabel('标题').inputValue()).toBe('登录与首次出片引导')
+    expect(await page.getByAltText('引导图预览').isVisible()).toBe(true)
+    expect(await page.getByText(/1080 × 5189/).isVisible()).toBe(true)
+
+    await page.getByLabel('标题').fill('新引导标题')
+    await page.getByRole('button', { name: '保存', exact: true }).click()
+    await expect.poll(() => app.calls('admin:guide-save').then((calls) => calls.length)).toBe(1)
+    expect(await page.evaluate(() => (window.__mock.state.account as MockAccountState).guide[0]?.title)).toBe('新引导标题')
+
+    await page.getByRole('button', { name: '新建一条' }).click()
+    await page.getByLabel('标题').fill('第二条引导')
+    await page.getByLabel('说明').fill('照着做就行')
+    await page.getByRole('button', { name: '保存', exact: true }).click()
+    await expect.poll(() => page.evaluate(() => (window.__mock.state.account as MockAccountState).guide.length)).toBe(2)
+    expect(await page.evaluate(() => (window.__mock.state.account as MockAccountState).guide[1]?.title)).toBe('第二条引导')
+
+    await page.evaluate(() => {
+      window.__mock.handle('dialog:pick', () => '/fixtures/guide.png')
+    })
+    await page.getByRole('button', { name: '上传引导图' }).click()
+    await expect.poll(() => app.calls('admin:guide-upload').then((calls) => calls.length)).toBe(1)
+    expect(await page.evaluate(() => (window.__mock.state.account as MockAccountState).guide[1]?.imagePath)).toBeTruthy()
+    await expect.poll(() => page.getByText('已有引导图，重新上传会替换').isVisible()).toBe(true)
+    await expect.poll(() => page.getByAltText('引导图预览').isVisible()).toBe(true)
+    await app.screenshot('admin-guide-light')
+
+    // The rail opens the admin page too.
+    await rail(page).getByRole('button', { name: '管理' }).click()
+    await expect.poll(() => page.getByRole('heading', { name: '管理' }).isVisible()).toBe(true)
+  })
+})
