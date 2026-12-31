@@ -31,6 +31,7 @@ Developer documentation for MossStudio: an Electron + React + TypeScript desktop
 | 漫画: series, 人物卡, storyboard by language model, page frames and 抽卡, drawing queue and review, lettering, export | [reference/manga.md](reference/manga.md), test report [records/2026-11-12-manga-test-report.md](records/2026-11-12-manga-test-report.md), review fixes [records/2026-11-12-manga-review-fixes.md](records/2026-11-12-manga-review-fixes.md), character consistency [records/2026-11-13-manga-consistency.md](records/2026-11-13-manga-consistency.md) |
 | 快速出片: four-axis combinations, batch queue, asset sources and licences, safe mode | [reference/shoot.md](reference/shoot.md) |
 | 快速出片 remote asset index: file format, allowed hosts, caching and local preview server | [reference/shoot-asset-index.md](reference/shoot-asset-index.md) |
+| Accounts: email-code login, one project per person, the 管理 admin page, local SQLite storage | [reference/account.md](reference/account.md) |
 | Why the Studio is a node board, and what it refuses to be | [explanation/studio-design.md](explanation/studio-design.md) |
 | Engines and GPUs: CUDA packages, 兼容模式 (Vulkan), AMD 原生 (HIP), tiers, remote hosts, Worker hosts | [reference/engines.md](reference/engines.md) |
 | Models: catalog, bundles, component files, directories, LoRA and their trigger words | [reference/models.md](reference/models.md) |
@@ -67,6 +68,7 @@ Decisions are ADRs in [decisions/](decisions/README.md), one per choice, never e
 | Pose inputs in two phases: reference + text first, control adapters later | [0022](decisions/0022-pose-control-phasing.md) |
 | 出片 style sample gallery storage, cover order and runtime remote merge | [0023](decisions/0023-shoot-style-sample-gallery.md) |
 | A chosen style sample enters the engine as a separate style reference picture | [0024](decisions/0024-shoot-style-reference-from-selected-sample.md) |
+| Accounts live in a local SQLite database with email-code login and one project per person | [0025](decisions/0025-local-account-system.md) |
 
 ## Records and history
 
