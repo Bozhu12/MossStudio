@@ -282,6 +282,10 @@ export interface Settings {
   shootConcurrency: number
   /** Read-only asset thumbnail cache cap in MB (default 256). */
   shootAssetCacheMb: number
+  /** Optional CC0 offline pack: mirror the two CC0 sources into `<data root>/shoot-mirror` for offline use. Off by default. */
+  shootOfflinePackEnabled: boolean
+  /** Size cap for the CC0 offline pack in MB (default 512). */
+  shootMirrorLimitMb: number
   /** Optional feature: 拆成区域 with KohakuGBC. Off by default. */
   gbcEnabled: boolean
   /** Optional Studio picker; does not grant access to any tool. */
@@ -367,6 +371,8 @@ export interface ShootAssetIndexItem {
    * from the bundled curated index may omit this.
    */
   facets?: Record<string, string[]>
+  /** True when this CC0 item is already stored in the local offline pack (`<data root>/shoot-mirror`). */
+  offlinePack?: boolean
 }
 
 /** What `shoot:asset-index` answers: the index plus whether it is the last cached copy after a failed refresh. */
@@ -382,7 +388,7 @@ export interface ShootAssetIndexResponse {
    * Offline fallback kind: `cache` = last cached full catalog, `bundled` = the
    * bundled 26-item curated index only (origin and full cache both unavailable).
    */
-  fallback?: 'cache' | 'bundled'
+  fallback?: 'cache' | 'bundled' | 'offline'
 }
 
 /** What `shoot:asset-fetch` answers: a cached thumbnail or a picture imported into the project's assets. */
@@ -396,6 +402,35 @@ export interface ShootAssetFetchResult {
   height?: number
   /** True when a thumbnail came from the local cache without a network request. */
   cached: boolean
+  /** True when the picture came from the local CC0 offline pack instead of the network. */
+  offline?: boolean
+}
+
+/** One source's progress inside the local CC0 offline pack. */
+export interface ShootMirrorSourceProgress {
+  id: string
+  name: string
+  total: number
+  downloaded: number
+}
+
+/** State and size of the local CC0 offline pack (`<data root>/shoot-mirror`). */
+export interface ShootMirrorStatus {
+  state: 'idle' | 'running' | 'paused' | 'done' | 'error'
+  /** Assets in the CC0 subset (1,499 portraits + 57 Shisei = 1,556). */
+  total: number
+  /** Assets whose thumbnail and full picture are both stored locally. */
+  downloaded: number
+  totalFiles: number
+  downloadedFiles: number
+  /** Bytes of mirrored picture files on disk. */
+  bytes: number
+  limitBytes: number
+  sources: ShootMirrorSourceProgress[]
+  /** True when both CC0 source catalog JSON files are saved for offline listing. */
+  catalogSaved: boolean
+  error?: string
+  updatedAt?: string
 }
 
 export type ShootStyleSampleSource = 'generated' | 'uploaded' | 'remote'

@@ -20,6 +20,13 @@ import { cloverUrl } from './gallery'
 import { readImageHeader } from './imageHeaders'
 import { applyGitMirror, githubMirrorChain } from './network'
 import { getSettings } from './settings'
+import {
+  annotateOfflinePack,
+  findMirroredAssetFile,
+  isMirrorSourceAllowed,
+  mirroredFullAssetKeys,
+  readOfflineMirrorCatalog,
+} from './shootMirror'
 import { MAX_IMPORT_BYTES, importImageBytes } from './studioAssets'
 
 /**
@@ -301,7 +308,22 @@ interface ShootCatalogCache {
 }
 
 let bundledIndexMemo: ShootAssetIndex | null = null
-let catalogMemo: { file: string; expiresAt: number; response: ShootAssetIndexResponse } | null = null
+let catalogMemo: { key: string; expiresAt: number; response: ShootAssetIndexResponse } | null = null
+
+function offlinePackEnabled(settings: Settings): boolean {
+  return settings.shootOfflinePackEnabled === true
+}
+
+/** Changes whenever offline-pack membership could change, so a cached catalog is re-annotated. */
+function catalogMemoKey(settings: Settings): string {
+  const cacheFile = paths.shootCatalogCache()
+  if (!offlinePackEnabled(settings)) return `${cacheFile}|off:`
+  return `${cacheFile}|on:${mirroredFullAssetKeys().size}`
+}
+
+function offlineAnnotation(index: ShootAssetIndex, settings: Settings): ShootAssetIndex {
+  return annotateOfflinePack(index, offlinePackEnabled(settings))
+}
 
 /** The 26-entry curated index shipped with the app, used as the last offline fallback. */
 export function bundledShootIndex(): ShootAssetIndex {
@@ -359,20 +381,20 @@ export async function fetchShootAssetCatalog(options: ShootAssetOptions = {}): P
   const settings = options.settings ?? getSettings()
   const timeoutMs = options.catalogTimeoutMs ?? options.indexTimeoutMs ?? options.timeoutMs ?? SHOOT_CATALOG_TIMEOUT_MS
   const now = options.now?.() ?? Date.now()
-  const cacheFile = paths.shootCatalogCache()
-  if (!options.force && catalogMemo && catalogMemo.file === cacheFile && catalogMemo.expiresAt > now) {
+  const memoKey = catalogMemoKey(settings)
+  if (!options.force && catalogMemo && catalogMemo.key === memoKey && catalogMemo.expiresAt > now) {
     return catalogMemo.response
   }
   if (!options.force) {
     const cache = readCatalogCache()
     if (cache && now - Date.parse(cache.fetchedAt) < SHOOT_CATALOG_MAX_AGE_MS) {
       const response: ShootAssetIndexResponse = {
-        index: mergeShootIndices(bundledShootIndex(), cache.index),
+        index: offlineAnnotation(mergeShootIndices(bundledShootIndex(), cache.index), settings),
         stale: false,
         fetchedAt: cache.fetchedAt,
       }
       catalogMemo = {
-        file: cacheFile,
+        key: memoKey,
         expiresAt: now + Math.max(1, SHOOT_CATALOG_MAX_AGE_MS - (now - Date.parse(cache.fetchedAt))),
         response,
       }
@@ -404,27 +426,34 @@ export async function fetchShootAssetCatalog(options: ShootAssetOptions = {}): P
       // caching is best effort
     }
     const response: ShootAssetIndexResponse = {
-      index: mergeShootIndices(bundledShootIndex(), index),
+      index: offlineAnnotation(mergeShootIndices(bundledShootIndex(), index), settings),
       stale: false,
       fetchedAt,
     }
-    catalogMemo = { file: cacheFile, expiresAt: now + SHOOT_CATALOG_MAX_AGE_MS, response }
+    catalogMemo = {
+      key: catalogMemoKey(settings),
+      expiresAt: now + SHOOT_CATALOG_MAX_AGE_MS,
+      response,
+    }
     return response
   } catch (error) {
     const reason =
       isTimeout(error) || errorCode(error) === 'E_SHOOT_TIMEOUT'
         ? '素材目录加载超时，请检查网络后重试'
         : `素材目录加载失败（${errorText(error)}）`
+    const offline = offlinePackEnabled(settings) ? await readOfflineMirrorCatalog({ nowMs: now }).catch(() => null) : null
     const cache = readCatalogCache()
     if (cache) {
+      const merged = mergeShootIndices(bundledShootIndex(), cache.index)
+      const index = offline ? mergeShootIndices(merged, offline) : merged
       const response: ShootAssetIndexResponse = {
-        index: mergeShootIndices(bundledShootIndex(), cache.index),
+        index: offlineAnnotation(index, settings),
         stale: true,
         fetchedAt: cache.fetchedAt,
         error: reason,
         fallback: 'cache',
       }
-      catalogMemo = { file: cacheFile, expiresAt: now + SHOOT_CATALOG_FALLBACK_TTL_MS, response }
+      catalogMemo = { key: catalogMemoKey(settings), expiresAt: now + SHOOT_CATALOG_FALLBACK_TTL_MS, response }
       return response
     }
     let curated: ShootAssetIndex | null = null
@@ -434,15 +463,16 @@ export async function fetchShootAssetCatalog(options: ShootAssetOptions = {}): P
     } catch {
       curated = null
     }
-    const index = curated ? mergeShootIndices(curated, bundledShootIndex()) : bundledShootIndex()
+    const base = curated ? mergeShootIndices(curated, bundledShootIndex()) : bundledShootIndex()
+    const index = offline ? mergeShootIndices(offline, base) : base
     const response: ShootAssetIndexResponse = {
-      index,
+      index: offlineAnnotation(index, settings),
       stale: true,
       fetchedAt: new Date(now).toISOString(),
       error: reason,
-      fallback: 'bundled',
+      fallback: offline ? 'offline' : 'bundled',
     }
-    catalogMemo = { file: cacheFile, expiresAt: now + SHOOT_CATALOG_FALLBACK_TTL_MS, response }
+    catalogMemo = { key: catalogMemoKey(settings), expiresAt: now + SHOOT_CATALOG_FALLBACK_TTL_MS, response }
     return response
   }
 }
@@ -454,10 +484,14 @@ export async function fetchShootAssetCatalog(options: ShootAssetOptions = {}): P
  */
 async function shootAssetLookupIndex(options: ShootAssetOptions, now: number): Promise<ShootAssetIndex> {
   const settings = options.settings ?? getSettings()
-  const cacheFile = paths.shootCatalogCache()
-  if (catalogMemo && catalogMemo.file === cacheFile && catalogMemo.expiresAt > now) return catalogMemo.response.index
+  const memoKey = catalogMemoKey(settings)
+  if (catalogMemo && catalogMemo.key === memoKey && catalogMemo.expiresAt > now) return catalogMemo.response.index
   const cache = readCatalogCache()
   if (cache) return mergeShootIndices(bundledShootIndex(), cache.index)
+  if (offlinePackEnabled(settings)) {
+    const offline = await readOfflineMirrorCatalog({ nowMs: now }).catch(() => null)
+    if (offline) return mergeShootIndices(offline, bundledShootIndex())
+  }
   try {
     const reply = await fetchShootAssetIndex({ ...options, settings, now: () => now })
     return mergeShootIndices(reply.index, bundledShootIndex())
@@ -629,6 +663,42 @@ export async function fetchShootAsset(input: ShootAssetFetchInput, options: Shoo
   const index = await shootAssetLookupIndex({ ...options, settings }, now)
   const item = index.items.find((entry) => entry.sourceId === input.sourceId && entry.id === input.assetId)
   if (!item) throw codedError('E_NOT_FOUND', '素材不存在或已下架')
+  if (offlinePackEnabled(settings)) {
+    const source = index.sources.find((entry) => entry.id === item.sourceId)
+    // Dual licence check before touching the mirror: hard-coded CC0 whitelist + index licence field.
+    if (isMirrorSourceAllowed(item.sourceId, item.license) && isMirrorSourceAllowed(item.sourceId, source?.license)) {
+      const local = findMirroredAssetFile(input.sourceId, input.assetId, kind)
+      if (local) {
+        if (kind === 'thumb') {
+          const bytes = await readFile(local).catch(() => null)
+          const header = bytes ? readImageHeader(bytes) : null
+          if (bytes && header && header.width > 0 && header.height > 0) {
+            return {
+              kind: 'thumb',
+              path: local,
+              url: cloverUrl(local),
+              width: header.width,
+              height: header.height,
+              cached: true,
+              offline: true,
+            }
+          }
+        } else {
+          const bytes = await readFile(local)
+          const imported = await importImageBytes(input.projectId, bytes)
+          return {
+            kind: 'full',
+            path: imported.path,
+            url: cloverUrl(imported.path),
+            width: imported.width,
+            height: imported.height,
+            cached: false,
+            offline: true,
+          }
+        }
+      }
+    }
+  }
   const url = kind === 'thumb' ? item.thumb : item.full
   if (!isAllowedShootAssetUrl(url, index.allowedHosts)) {
     throw codedError('E_SHOOT_HOST', '该素材的图片地址不在允许的域名内')

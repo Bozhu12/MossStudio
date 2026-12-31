@@ -486,12 +486,16 @@ export function registerGalleryProtocol(): void {
       if (!file) return new Response('Missing path', { status: 400 })
       const settings = getSettings()
       const roots = await galleryRoots(settings)
-      // 出片 thumbnails and style samples live under the data root and go through clover:// untainted.
+      // 出片 thumbnails, style samples and the CC0 offline pack live under the data root and go through clover:// untainted.
       const shootCache = paths.shootAssetCache()
       const styleSamples = paths.shootStyles()
-      const cachedThumb = isInside(shootCache, file) && STUDIO_PICTURE_EXT.has(extname(file).toLowerCase())
-      const styleSample = isInside(styleSamples, file) && STUDIO_PICTURE_EXT.has(extname(file).toLowerCase())
-      const listed = roots.some((root) => isInside(root, file)) || file === settings.homeBackground || cachedThumb || styleSample
+      const shootMirror = paths.shootMirror()
+      const pictureExt = STUDIO_PICTURE_EXT.has(extname(file).toLowerCase())
+      const cachedThumb = isInside(shootCache, file) && pictureExt
+      const styleSample = isInside(styleSamples, file) && pictureExt
+      const mirroredPicture = isInside(shootMirror, file) && pictureExt
+      const listed =
+        roots.some((root) => isInside(root, file)) || file === settings.homeBackground || cachedThumb || styleSample || mirroredPicture
       const target = listed ? file : await studioPicturePath(file)
       if (!target) return new Response('Forbidden', { status: 403 })
       const ext = extname(target).toLowerCase()

@@ -602,6 +602,8 @@ export const schemas = {
       shootAdultConfirmed: z.boolean(),
       shootConcurrency: z.number().int().min(1).max(4),
       shootAssetCacheMb: z.number().int().min(32).max(4096),
+      shootOfflinePackEnabled: z.boolean(),
+      shootMirrorLimitMb: z.number().int().min(64).max(8192),
       gbcEnabled: z.boolean(),
       toolHubEnabled: z.boolean(),
       externalAgentsEnabled: z.boolean(),
@@ -991,6 +993,9 @@ export const schemas = {
     assetId: z.string().min(1).max(200),
     projectId: z.string().min(1).max(120),
     kind: z.enum(['thumb', 'full']).optional(),
+  }),
+  shootMirrorStart: z.object({
+    sources: z.array(z.string().min(1).max(120)).max(8).optional(),
   }),
   shootStylesList: z.object({
     styleId: z

@@ -100,6 +100,11 @@ export const paths = {
   shootIndexCache: () => join(root(), 'cache', 'shoot-index.json'),
   /** Last full 出片 catalog fetched from the reference site's metadata JSON (data root only). */
   shootCatalogCache: () => join(root(), 'cache', 'shoot-catalog.json'),
+  /**
+   * Local CC0 offline pack: `<data root>/shoot-mirror/<sourceId>/{thumb,full}/<assetId>.<ext>`,
+   * `manifest.jsonl` and the two CC0 catalog JSON files under `catalog/`. Never bundled, exported or shared.
+   */
+  shootMirror: () => join(root(), 'shoot-mirror'),
   /** 出片 per-style sample galleries: `<data root>/shoot/styles/<styleId>/{manifest.json,images/}`. */
   shootStyles: () => join(root(), 'shoot', 'styles'),
   mossinfer: () => engineRoot(),

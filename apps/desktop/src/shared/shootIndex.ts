@@ -29,3 +29,45 @@ export const SHOOT_CATALOG_ALLOWED_HOSTS = [
   'ai-costume-anime-gallery.pages.dev',
   'charadb-2fi.pages.dev',
 ] as const
+
+/**
+ * Sources whose licence allows a local, self-use offline pack (CC0 1.0 only).
+ *
+ * Licence evidence checked 2026-12-31:
+ * - anhao-portraits: https://ai-pose-gallery.anhao.app/guide states the
+ *   portrait library follows CC0 1.0 (1,499 pictures, author ギア/@giaaibusi).
+ * - shisei-costumes: https://github.com/wquguru/shisei is published under
+ *   CC0 1.0 (57 outfits); the site asks to credit the source.
+ *
+ * The other four sources (anhao poses, ギア realistic/anime costumes, CharaDB)
+ * explicitly forbid bulk download, automatic collection, mirroring and
+ * reposting in their terms, so they are never mirrored. This whitelist is
+ * hard-coded on purpose; main also requires the index source to declare
+ * license 'CC0-1.0' (dual check in main/services/shootMirror.ts).
+ */
+export const SHOOT_MIRROR_LICENSE = 'CC0-1.0'
+export const SHOOT_MIRROR_SOURCES = {
+  'anhao-portraits': {
+    license: SHOOT_MIRROR_LICENSE,
+    licenseSource: 'https://ai-pose-gallery.anhao.app/guide',
+    catalogFile: SHOOT_CATALOG_FILES.portraits,
+    catalogName: 'portrait-zh.json',
+    expectedAssets: 1499,
+  },
+  'shisei-costumes': {
+    license: SHOOT_MIRROR_LICENSE,
+    licenseSource: 'https://github.com/wquguru/shisei',
+    catalogFile: SHOOT_CATALOG_FILES.outfitsShisei,
+    catalogName: 'costume-shisei-zh.json',
+    expectedAssets: 57,
+  },
+} as const
+
+export type ShootMirrorSourceId = keyof typeof SHOOT_MIRROR_SOURCES
+
+export function isShootMirrorSourceId(id: string): id is ShootMirrorSourceId {
+  return Object.prototype.hasOwnProperty.call(SHOOT_MIRROR_SOURCES, id)
+}
+
+/** Assets in the CC0 offline pack (1,499 portraits + 57 Shisei outfits = 1,556). */
+export const SHOOT_MIRROR_TOTAL_ASSETS = Object.values(SHOOT_MIRROR_SOURCES).reduce((sum, source) => sum + source.expectedAssets, 0)

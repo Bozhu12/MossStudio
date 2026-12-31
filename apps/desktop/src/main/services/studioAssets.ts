@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
-import { nativeImage } from 'electron'
+import { BrowserWindow, nativeImage } from 'electron'
 import { codedError } from '../lib/codedError'
 import { readImageHeader, isPng, type ImageHeader } from './imageHeaders'
 import { PROJECT_ID_PATTERN, getProject, projectAssetsDir } from './projects'
@@ -68,15 +68,65 @@ function checkHeader(header: ImageHeader | null): ImageHeader {
   return header
 }
 
+let webpQueue: Promise<void> = Promise.resolve()
+
+/** A tiny hidden offscreen window whose Chromium decodes WebP on every platform; closed right after. */
+async function decodeWebpInChromium(data: Uint8Array): Promise<Uint8Array> {
+  const win = new BrowserWindow({
+    show: false,
+    width: 64,
+    height: 64,
+    webPreferences: { offscreen: true, sandbox: true, contextIsolation: true },
+  })
+  try {
+    await win.loadURL('data:text/html,<!doctype html><canvas id="c"></canvas>')
+    const base64 = Buffer.from(data).toString('base64')
+    const result = (await win.webContents.executeJavaScript(
+      `new Promise((resolve, reject) => {
+        const img = new Image()
+        img.onload = () => {
+          try {
+            const canvas = document.createElement('canvas')
+            canvas.width = img.naturalWidth
+            canvas.height = img.naturalHeight
+            canvas.getContext('2d').drawImage(img, 0, 0)
+            resolve({ data: canvas.toDataURL('image/png').split(',')[1] })
+          } catch (error) { reject(error) }
+        }
+        img.onerror = () => reject(new Error('decode failed'))
+        img.src = 'data:image/webp;base64,${base64}'
+      })`,
+    )) as { data?: unknown } | null
+    if (!result || typeof result.data !== 'string' || !result.data) throw new Error('empty image')
+    return Buffer.from(result.data, 'base64')
+  } finally {
+    if (!win.isDestroyed()) win.destroy()
+  }
+}
+
 /**
  * The engine reads PNG and JPEG only, so a WebP picture is stored as PNG.
- * Electron decodes it; when it cannot, the person is told what to do.
+ * nativeImage reads WebP only on some systems (not Windows), so when it cannot
+ * the hidden Chromium window decodes it; when that fails too, the person is
+ * told what to do.
  */
-function webpToPng(data: Uint8Array): Uint8Array {
+async function webpToPng(data: Uint8Array): Promise<Uint8Array> {
   const image = nativeImage.createFromBuffer(Buffer.from(data))
   const png = image.isEmpty() ? null : image.toPNG()
-  if (!png?.length) throw codedError('E_IMAGE_FORMAT', '无法读取这张 WebP 图片，请先转换为 PNG 或 JPEG 再导入')
-  return png
+  if (png?.length) return png
+  const previous = webpQueue
+  let release!: () => void
+  webpQueue = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  try {
+    await previous
+    return await decodeWebpInChromium(data)
+  } catch {
+    throw codedError('E_IMAGE_FORMAT', '无法读取这张 WebP 图片，请先转换为 PNG 或 JPEG 再导入')
+  } finally {
+    release()
+  }
 }
 
 /** Copy picture bytes into the project's assets: `<hash>.png|jpg`. */
@@ -87,7 +137,7 @@ export async function importImageBytes(projectId: string, bytes: Uint8Array, sig
   let header = checkHeader(readImageHeader(bytes))
   let data = bytes
   if (header.format === 'webp') {
-    data = webpToPng(bytes)
+    data = await webpToPng(bytes)
     header = checkHeader(readImageHeader(data))
   }
   const ext = header.format === 'png' ? 'png' : 'jpg'
