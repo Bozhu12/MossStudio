@@ -12,6 +12,7 @@ import { Button, Group, LoadingRow, Row, Section, useToast } from '../../compone
 import { SectionBody, SwitchRow, TextSetting, errorText, useSaveSettings } from './fields'
 import { ImageEditSettings } from './ImageEditSettings'
 import { GbcSettings } from './GbcSettings'
+import { ShootSettings } from './ShootSettings'
 
 export function FeaturesSection(): React.JSX.Element {
   const settings = useApp((state) => state.settings)!
@@ -34,6 +35,7 @@ export function FeaturesSection(): React.JSX.Element {
       </Section>
       {settings.externalImageEditEnabled === true && <ImageEditSettings />}
       {settings.gbcEnabled ? <GbcSettings /> : null}
+      {settings.shootEnabled ? <ShootSettings /> : null}
       {settings.lanWebEnabled ? <LanAccess /> : null}
     </SectionBody>
   )

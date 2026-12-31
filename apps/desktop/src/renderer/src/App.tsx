@@ -21,6 +21,7 @@ import { LibraryPage } from './pages/Library'
 import { MangaPage } from './pages/Manga'
 import { ModelsPage } from './pages/Models'
 import { SettingsPage } from './pages/Settings'
+import { ShootPage } from './pages/Shoot'
 import { SetupPage } from './pages/Setup'
 import { InstallPage } from './pages/install/InstallPage'
 import { UninstallPage } from './pages/install/UninstallPage'
@@ -33,18 +34,8 @@ const PAGE_COMPONENTS: Record<string, React.ComponentType> = {
   '/library': LibraryPage,
   '/models': ModelsPage,
   '/training': TrainingPage,
-  '/shoot': ShootPlaceholderPage,
+  '/shoot': ShootPage,
   '/settings': SettingsPage,
-}
-
-/** Stands in for `/shoot` until the shoot page lands; reachable only while `shootEnabled` is on. */
-function ShootPlaceholderPage(): React.JSX.Element {
-  return (
-    <div className="flex h-full flex-col items-center justify-center gap-2 bg-frame text-ink">
-      <p className="text-lg font-semibold">快速出片</p>
-      <p className="text-sm text-ink-2">出片页面将在后续切片开放</p>
-    </div>
-  )
 }
 
 /**
