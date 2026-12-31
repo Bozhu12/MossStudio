@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_CONCURRENCY, MAX_ATTEMPTS, RETRY_BACKOFF_MS, retryDelay } from '@shared/batchPolicy'
 import {
+  DRAFT_PARAMS,
+  FULL_PARAMS,
   MAX_IN_FLIGHT,
   applyJob,
   applyJobToBatch,
   cancelAll,
   estimateRemaining,
+  expandRecipe,
   inFlightLimit,
   markSending,
   markSubmitFailed,
@@ -22,6 +25,9 @@ import {
   retryFailed,
   retryTask,
   runningJobIds,
+  shootBatchSchema,
+  shootRecipeSchema,
+  shootTaskSchema,
   startBatch,
   updateTask,
 } from '@shared/shoot'
@@ -290,5 +296,43 @@ describe('reconcile, progress and estimateRemaining', () => {
   it('helper functions keep tasks assignable to ShootTask', () => {
     const t: ShootTask = markSending(batchOf(1).tasks[0]!)
     expect(t.state).toBe('sending')
+  })
+
+  it('builds frozen task request snapshots with draft/full sampling, credits and stable ids', () => {
+    const credit = { source: 'anhao', author: 'a', license: 'CC0 1.0', licenseUrl: 'https://license' }
+    const recipe = makeRecipe({
+      portraits: [asset('p1', { credit, tags: ['黑发'] })],
+      outfits: [asset('o1', { credit })],
+      draft: false,
+      size: { width: 864, height: 1152 },
+      portraitStrength: 0.8,
+      extraPrompt: '午后阳光',
+    })
+    const batch = startBatch(recipe, { batchId: 'batch-x', now: 1_700_000_000_000 })
+    expect(batch.id).toBe('batch-x')
+    expect(batch.state).toBe('active')
+    expect(batch.tasks[0]!.id).toBe('batch-x-0')
+    expect(batch.tasks[0]!.index).toBe(0)
+    expect(batch.tasks[0]!.state).toBe('queued')
+    expect(batch.tasks[0]!.attempts).toBe(0)
+    expect(batch.tasks[0]!.request.width).toBe(864)
+    expect(batch.tasks[0]!.request.height).toBe(1152)
+    expect(batch.tasks[0]!.request.steps).toBe(FULL_PARAMS.steps)
+    expect(batch.tasks[0]!.request.cfg).toBe(FULL_PARAMS.cfg)
+    expect(batch.tasks[0]!.request.visionReferences.weight).toBe(0.8)
+    expect(batch.tasks[0]!.credits).toEqual([credit])
+
+    const draft = expandRecipe(makeRecipe())
+    expect(draft.tasks[0]!.request.steps).toBe(DRAFT_PARAMS.steps)
+    expect(draft.tasks[0]!.request.cfg).toBe(DRAFT_PARAMS.cfg)
+
+    // The recipe is frozen in the batch; mutating the caller's object later does not rewrite the batch.
+    recipe.portraits[0]!.name = 'mutated later'
+    expect(batch.recipe.portraits[0]!.name).toBe('素材 p1')
+    expect(batch.tasks[0]!.combo.portrait.name).toBe('素材 p1')
+    expect(batch.tasks[0]!.request.prompt).toContain('人像')
+    expect(shootBatchSchema.safeParse(batch).success).toBe(true)
+    expect(shootTaskSchema.safeParse(batch.tasks[0]).success).toBe(true)
+    expect(shootRecipeSchema.safeParse(recipe).success).toBe(true)
   })
 })
