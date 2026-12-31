@@ -895,6 +895,48 @@ const cases = {
     },
   },
 
+  shootStylesList: {
+    valid: { styleId: 'realistic' },
+    accepts: { 'hyphenated style id': { styleId: 'retro-film' } },
+    rejects: {
+      'path traversal styleId': { styleId: '../realistic' },
+      'empty styleId': { styleId: '' },
+      'space in styleId': { styleId: 'not valid' },
+    },
+  },
+  shootStylesImage: {
+    valid: { styleId: 'realistic', imageId: 'img-0001' },
+    rejects: {
+      'traversal imageId': { styleId: 'realistic', imageId: '../img-0001' },
+      'empty imageId': { styleId: 'realistic', imageId: '' },
+    },
+  },
+  shootStylesUpload: {
+    valid: { styleId: 'anime', paths: ['D:\\pics\\a.png'] },
+    accepts: {
+      'dialog picker when paths omitted': { styleId: 'anime' },
+      'replace existing sample': { styleId: 'anime', paths: ['D:\\pics\\b.webp'], replaceImageId: 'img-0002' },
+    },
+    rejects: {
+      'non-string path': { styleId: 'anime', paths: [123] },
+      'too many paths': { styleId: 'anime', paths: Array.from({ length: 101 }, (_, i) => `D:\\pics\\${i}.png`) },
+      'bad replaceImageId': { styleId: 'anime', replaceImageId: 'a/b' },
+    },
+  },
+  shootStylesDelete: {
+    valid: { styleId: 'anime', imageId: 'img-0001' },
+    rejects: { 'slash in imageId': { styleId: 'anime', imageId: 'a/b' }, 'empty styleId': { styleId: '', imageId: 'img-0001' } },
+  },
+  shootStylesCover: {
+    valid: { styleId: 'anime', imageId: 'img-0001' },
+    rejects: { 'empty imageId': { styleId: 'anime', imageId: '' } },
+  },
+  shootStylesReorder: {
+    valid: { styleId: 'anime', imageId: 'img-0001', direction: 'up' },
+    accepts: { down: { styleId: 'anime', imageId: 'img-0001', direction: 'down' } },
+    rejects: { 'unknown direction': { styleId: 'anime', imageId: 'img-0001', direction: 'top' } },
+  },
+
   mangaSave: {
     valid: newManga,
     accepts: {

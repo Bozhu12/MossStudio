@@ -39,6 +39,7 @@ import type {
   ProjectDocument,
   Settings,
   ShootAssetIndex,
+  ShootStyleSample,
   TrainerVersion,
   LoraProfile,
 } from '@shared/types'
@@ -145,6 +146,8 @@ export interface MockBackendState {
   shootIndex: ShootAssetIndex
   /** When true shoot:asset-index answers the last copy marked stale. */
   shootIndexStale?: boolean
+  /** Local style sample lists by preset id (shoot:styles-* channels), persisted like manifest.json. */
+  shootStyles: Record<string, ShootStyleSample[]>
   /** Answers ai:complete gives, in order (storyboard, memory); empty = the request fails. */
   aiCompletions: string[]
   /** What 选择图片 (dialog:pick-images) returns. */
@@ -271,6 +274,7 @@ export function scenario(name: ScenarioName = 'ready', patch: Partial<MockBacken
     manga: [],
     shoot: [],
     shootIndex: shootIndexFixture(),
+    shootStyles: {},
     aiCompletions: [],
     pickedImages: [],
     aiProviders: [],

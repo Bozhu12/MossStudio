@@ -98,6 +98,8 @@ export const paths = {
   shootAssetCache: () => join(root(), 'cache', 'shoot-assets'),
   /** Last 出片 asset index copy with its ETag (kept outside the served cache folder). */
   shootIndexCache: () => join(root(), 'cache', 'shoot-index.json'),
+  /** 出片 per-style sample galleries: `<data root>/shoot/styles/<styleId>/{manifest.json,images/}`. */
+  shootStyles: () => join(root(), 'shoot', 'styles'),
   mossinfer: () => engineRoot(),
   logs: () => join(root(), 'logs'),
   capabilityAudit: () => join(root(), 'logs', 'capabilities.jsonl'),

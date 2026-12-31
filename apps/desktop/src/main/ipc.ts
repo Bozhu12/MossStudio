@@ -63,6 +63,14 @@ import { forgetBundle, modelImportState, relocateBundle, resumeModelImport, star
 import { deleteSeries, getSeries, listSeries, saveSeries, writeChapterPages } from './services/manga'
 import { deleteShootBatch, listShootBatches, saveShootBatch } from './services/shoot'
 import { fetchShootAsset, fetchShootAssetIndex } from './services/shootAssets'
+import {
+  deleteStyleSample,
+  getStyleSampleImage,
+  listStyleSamples,
+  moveStyleSample,
+  setStyleSampleCover,
+  uploadStyleSamples,
+} from './services/shootStyles'
 import { galleryDetail, listGallery, recordJobOutputs, revealInFolder, trashGalleryItem } from './services/gallery'
 import { copyPictureToClipboard, exportPictures, savePictureAs, startPictureDrag } from './services/pictureExport'
 import { activeJobInputPaths, cancelJob, getJob, getJobLogs, inputJob, listJobs, onJobCompleted } from './services/supervisor'
@@ -1030,6 +1038,32 @@ export function registerIpc(): void {
   handle(Ipc.shootAssetIndex, null, () => fetchShootAssetIndex())
 
   handle(Ipc.shootAssetFetch, schemas.shootAssetFetch, (input) => fetchShootAsset(input))
+
+  handle(Ipc.shootStylesList, schemas.shootStylesList, ({ styleId }) => listStyleSamples(styleId))
+
+  handle(Ipc.shootStylesImage, schemas.shootStylesImage, ({ styleId, imageId }) => getStyleSampleImage(styleId, imageId))
+
+  handle(Ipc.shootStylesUpload, schemas.shootStylesUpload, async ({ styleId, paths, replaceImageId }, event) => {
+    let picked = paths ?? []
+    if (!picked.length) {
+      const result = await showOpenDialogFor(event.sender, {
+        title: '选择画风样片图片',
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+      })
+      if (result.canceled || !result.filePaths.length) return listStyleSamples(styleId)
+      picked = result.filePaths
+    }
+    return uploadStyleSamples(styleId, picked, replaceImageId)
+  })
+
+  handle(Ipc.shootStylesDelete, schemas.shootStylesDelete, ({ styleId, imageId }) => deleteStyleSample(styleId, imageId))
+
+  handle(Ipc.shootStylesCover, schemas.shootStylesCover, ({ styleId, imageId }) => setStyleSampleCover(styleId, imageId))
+
+  handle(Ipc.shootStylesReorder, schemas.shootStylesReorder, ({ styleId, imageId, direction }) =>
+    moveStyleSample(styleId, imageId, direction),
+  )
 
   handle(Ipc.mangaExport, schemas.mangaExport, async (input, event) => {
     const owner = BrowserWindow.fromWebContents(event.sender)

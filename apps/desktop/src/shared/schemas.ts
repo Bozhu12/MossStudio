@@ -991,6 +991,76 @@ export const schemas = {
     projectId: z.string().min(1).max(120),
     kind: z.enum(['thumb', 'full']).optional(),
   }),
+  shootStylesList: z.object({
+    styleId: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  }),
+  shootStylesImage: z.object({
+    styleId: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    imageId: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/),
+  }),
+  shootStylesUpload: z.object({
+    styleId: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    paths: z.array(z.string().trim().min(1).max(4096)).max(100).optional(),
+    replaceImageId: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/)
+      .optional(),
+  }),
+  shootStylesDelete: z.object({
+    styleId: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    imageId: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/),
+  }),
+  shootStylesCover: z.object({
+    styleId: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    imageId: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/),
+  }),
+  shootStylesReorder: z.object({
+    styleId: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    imageId: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/),
+    direction: z.enum(['up', 'down']),
+  }),
   mangaExport: z.object({
     title: z.string().min(1).max(120),
     chapterNumber: z.number().int().min(1).max(9999),
