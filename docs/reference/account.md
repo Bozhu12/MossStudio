@@ -1,7 +1,7 @@
 ---
 status: current
-last-verified: 2026-12-31 (24a161a)
-code: apps/desktop/src/main/services/account/, apps/desktop/src/shared/account.ts, apps/desktop/src/main/ipc.ts, apps/desktop/src/renderer/src/pages/Login.tsx, apps/desktop/src/renderer/src/pages/Admin.tsx, apps/desktop/src/renderer/src/App.tsx
+last-verified: 2026-12-31 (d697325)
+code: apps/desktop/src/main/services/account/, apps/desktop/src/shared/account.ts, apps/desktop/src/main/ipc.ts, apps/desktop/src/renderer/src/pages/Login.tsx, apps/desktop/src/renderer/src/pages/Admin.tsx, apps/desktop/src/renderer/src/App.tsx, apps/desktop/src/renderer/src/pages/settings/AccountSection.tsx, apps/desktop/src/renderer/src/components/shell/Rail.tsx
 ---
 
 # Accounts (账号)
@@ -20,21 +20,21 @@ Accounts are local to one machine: the account system keeps users, the login ses
 
 ## Login with a verification code
 
-1. On 登录 the person types an email and presses 发送验证码. Main checks the mail configuration first: when the sender is not configured, the page shows a Chinese message naming what to fill in under 管理 › 系统配置 instead of sending anything.
+1. On 登录 the person types an email and presses 发送验证码. Main checks the mail configuration first: when the sender is not configured, the page shows a Chinese message naming what to fill in under 管理 › 系统配置 instead of sending anything. Administrators see those missing keys and a 去配置 shortcut; ordinary users only see 登录暂不可用，请联系管理员. The login screen also shows the latest enabled guide record read-only (title, image and description, from `account:guide`).
 2. Main mails a one-time numeric code (default 6 digits, valid 10 minutes; `code.length` 4–8 and `code.ttlMinutes` 1–120 in config). Codes are held in main-process memory only, allow a limited number of wrong guesses, and re-sending has a cooldown.
 3. The person types the code and presses 登录. On success the account becomes `active`, records this machine's code, and opens its own project. The project id is derived from the email (`user-<local part>-<hash>`), so the same email always gets the same project on this machine; signing in from another machine re-binds the account to that machine.
 
-The session is stored in the `account_meta` table and re-checked at startup (`account:status`); the `account:logout` channel clears it. Feishu is not involved anywhere.
+The session is stored in the `account_meta` table and re-checked at startup (`account:status`); a machine-code mismatch or an inactive/disabled account clears it. The `account:logout` channel clears it too, and 设置 › 账号 (also reachable from the Rail 账号 entry) shows the current email or 本机使用（免登录） with a 退出登录 button that returns to the login page. Feishu is not involved anywhere.
 
 ## 本机使用（免登录） and the administrator
 
-The owner is the administrator by default. The login page offers the owner 本机使用（免登录）, which enters the app under the fixed `owner-local` project without any mail configuration, and 本机管理设置, which opens 管理 without logging in. A logged-in account is also an administrator when its email is in the `admin.emails` config (comma-separated). Only administrators can use the 管理 page (`/admin`).
+The owner is the administrator by default. The login page offers the owner 本机使用（免登录）, which enters the app under the fixed `owner-local` project without any mail configuration, and 本机管理设置, which opens 管理 without logging in. Administrator rights come from the local no-login session, the unauthenticated owner-machine entry, or a signed-in email in the `admin.emails` config (comma-separated); a signed-in ordinary email on the owner machine is not an administrator. Only administrators can use the 管理 page (`/admin`).
 
 The 管理 page has three tabs:
 
 - 用户 lists every account that has signed in on this machine: status (待验证/已激活/禁用), project, usage (image count and bytes of the project's assets folder) and activation or last-login times. It never shows image content.
-- 系统配置 edits the key-value config: `smtp.host`, `smtp.port`, `smtp.secure`, `smtp.user`, `smtp.pass`, `smtp.from`, `code.ttlMinutes`, `code.length`, `admin.emails`. Sensitive keys are masked in the editor; leaving one empty keeps the old value. Changes take effect on the next operation that reads config.
-- 引导内容 edits the guide records (title, description, enabled) and uploads or replaces their picture (PNG, JPG, WEBP, at most 10 MB). The database seeds one default record, 登录与首次出片引导.
+- 系统配置 edits the key-value config: `smtp.host`, `smtp.port`, `smtp.secure`, `smtp.user`, `smtp.pass`, `smtp.from`, `code.ttlMinutes`, `code.length`, `admin.emails`. Sensitive keys are masked in the editor; saving one empty keeps the old value and says 留空，保持原值. Changes take effect on the next operation that reads config.
+- 引导内容 edits the guide records (title, description, enabled) and uploads or replaces their picture (PNG, JPG, WEBP, at most 10 MB). The database seeds one default record, 登录与首次出片引导; the login page displays the latest enabled record to end users.
 
 ## Sending mail
 
@@ -50,3 +50,5 @@ All account state is the `account/` folder (database plus guide images). Back it
 - There is no password login and no sign-up flow: everyone needs the administrator's mail configuration to receive a code.
 - Codes live in memory, so a code is lost when the app restarts.
 - The authorization code sits in the local database file in plain text; protect the data root accordingly.
+- The admin page has no disable/enable user action in this slice; `disabled` accounts can exist in the database and are rejected at login, but there is no UI to mark one.
+- There is no 发送测试邮件 button in 管理 › 系统配置; verify the SMTP setup by sending a real login code.
