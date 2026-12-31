@@ -146,6 +146,10 @@ export interface MockBackendState {
   shootIndex: ShootAssetIndex
   /** When true shoot:asset-index answers the last copy marked stale. */
   shootIndexStale?: boolean
+  /** Offline fallback kind reported while stale (`cache` default, `bundled` = bundled 26-item notice). */
+  shootIndexFallback?: 'cache' | 'bundled'
+  /** Asset ids whose shoot:asset-fetch kind:'thumb' fails, as a dead address or a rejected host would. */
+  shootThumbFailIds?: string[]
   /** Local style sample lists by preset id (shoot:styles-* channels), persisted like manifest.json. */
   shootStyles: Record<string, ShootStyleSample[]>
   /** Answers ai:complete gives, in order (storyboard, memory); empty = the request fails. */

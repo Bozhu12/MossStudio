@@ -7,9 +7,11 @@ import type { ShootAssetIndexItem } from '@shared/types'
 import { call } from '../../lib/api'
 import { Button, EmptyState, Input, LoadingRow, Modal, Pill, ProgressBar, Sheet, cn, useCopyText, useToast } from '../../components/ui'
 import { Notice } from '../../components/common/Notice'
+import { dateTime } from '../../lib/format'
 import { useApp } from '../../store'
 import { AXIS_LABELS } from './AxisStrip'
-import { creditLabel, isSfwItem, sourceOfItem, thumbKeyOf } from './assets'
+import { creditLabel, sourceOfItem, thumbKeyOf } from './assets'
+import { CATALOG_PAGE_SIZE, buildFacetGroups, catalogBaseCount, filterCatalogItems, matchesCatalogQuery } from './catalog'
 import { useShootStore } from './shootStore'
 import { cloverUrl } from '../../lib/clover'
 import { StyleCoverThumb } from './StyleCoverThumb'
@@ -31,10 +33,6 @@ interface PresetCard {
 
 type DrawerCard = RemoteCard | PresetCard
 
-function matchesQuery(text: string, query: string): boolean {
-  return text.toLowerCase().includes(query.toLowerCase())
-}
-
 /** Right-side sheet for picking remote catalog items and built-in style presets. */
 export function AssetDrawer(): React.JSX.Element {
   const open = useShootStore((state) => state.drawerOpen)
@@ -43,10 +41,15 @@ export function AssetDrawer(): React.JSX.Element {
   const setAxis = useShootStore((state) => state.setDrawerAxis)
   const search = useShootStore((state) => state.drawerSearch)
   const setSearch = useShootStore((state) => state.setDrawerSearch)
+  const facet = useShootStore((state) => state.drawerFacet)
+  const setFacet = useShootStore((state) => state.setDrawerFacet)
   const assetIndex = useShootStore((state) => state.assetIndex)
   const loading = useShootStore((state) => state.assetIndexLoading)
   const loadError = useShootStore((state) => state.assetIndexError)
   const stale = useShootStore((state) => state.assetIndexStale)
+  const staleReason = useShootStore((state) => state.assetIndexStaleReason)
+  const assetIndexFallback = useShootStore((state) => state.assetIndexFallback)
+  const fetchedAt = useShootStore((state) => state.assetIndexFetchedAt)
   const loadIndex = useShootStore((state) => state.loadAssetIndex)
   const assetError = useShootStore((state) => state.assetError)
   const clearAssetError = useShootStore((state) => state.clearAssetError)
@@ -63,6 +66,8 @@ export function AssetDrawer(): React.JSX.Element {
   const [lightbox, setLightbox] = useState<ShootAssetIndexItem | null>(null)
   const [styleLightboxId, setStyleLightboxId] = useState<string | null>(null)
   const [online, setOnline] = useState(() => navigator.onLine)
+  const [visibleLimit, setVisibleLimit] = useState(CATALOG_PAGE_SIZE)
+  const loadMoreRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const up = (): void => setOnline(true)
@@ -82,38 +87,62 @@ export function AssetDrawer(): React.JSX.Element {
   // R18 content needs BOTH an explicit 18+ confirmation and 安全模式 off.
   const canSeeR18 = settings?.shootAdultConfirmed === true && settings?.shootSfwOnly === false
   const query = search.trim()
+  const remoteAxis = axis === 'style' ? null : axis
 
   const cards: DrawerCard[] = useMemo(() => {
     if (axis === 'style') {
-      return SHOOT_STYLE_PRESETS.filter((preset) => !query || matchesQuery(preset.label, query) || matchesQuery(preset.prompt, query)).map(
-        (preset) => ({ kind: 'preset', preset }),
-      )
+      return SHOOT_STYLE_PRESETS.filter(
+        (preset) =>
+          !query || matchesCatalogQuery({ name: preset.label, author: '', tags: [preset.prompt], facets: undefined }, undefined, query),
+      ).map((preset) => ({ kind: 'preset', preset }))
     }
-    const items = assetIndex?.items ?? []
-    return items
-      .filter((item) => item.category === axis)
-      .filter((item) => (canSeeR18 ? true : isSfwItem(item, sourceOfItem(assetIndex, item))))
-      .filter((item) => {
-        const source = sourceOfItem(assetIndex, item)
-        if (!canSeeR18 && source?.rating === 'r18') return false
-        if (!query) return true
-        return (
-          matchesQuery(item.name, query) ||
-          matchesQuery(item.author, query) ||
-          matchesQuery(item.tags.join(' '), query) ||
-          Boolean(source && matchesQuery(source.name, query))
-        )
-      })
-      .map((item) => {
-        const source = sourceOfItem(assetIndex, item)
-        return {
-          kind: 'remote' as const,
-          item,
-          sourceName: source?.name || item.sourceId,
-          sourceAuthor: source?.author || item.author,
+    if (!assetIndex) return []
+    return filterCatalogItems(assetIndex, { axis, canSeeR18, query, facet }).map((item) => {
+      const source = sourceOfItem(assetIndex, item)
+      return {
+        kind: 'remote' as const,
+        item,
+        sourceName: source?.name || item.sourceId,
+        sourceAuthor: source?.author || item.author,
+      }
+    })
+  }, [axis, assetIndex, query, canSeeR18, facet])
+
+  const facetGroups = useMemo(() => {
+    if (!remoteAxis || !assetIndex) return []
+    return buildFacetGroups(assetIndex, { axis: remoteAxis, canSeeR18, query })
+  }, [remoteAxis, assetIndex, canSeeR18, query])
+
+  const facetBaseCount = useMemo(() => {
+    if (!remoteAxis || !assetIndex) return 0
+    return catalogBaseCount(assetIndex, { axis: remoteAxis, canSeeR18, query })
+  }, [remoteAxis, assetIndex, canSeeR18, query])
+
+  const facetKey = facet ? `${facet.dim}:${facet.value}` : ''
+
+  useEffect(() => {
+    setVisibleLimit(CATALOG_PAGE_SIZE)
+  }, [axis, query, facetKey, assetIndex])
+
+  const hasMore = cards.length > visibleLimit
+  const shownCards = cards.slice(0, visibleLimit)
+  const shownCount = Math.min(visibleLimit, cards.length)
+
+  useEffect(() => {
+    if (!hasMore) return
+    const el = loadMoreRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleLimit((current) => Math.min(current + CATALOG_PAGE_SIZE, cards.length))
         }
-      })
-  }, [axis, assetIndex, query, canSeeR18])
+      },
+      { rootMargin: '240px' },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [hasMore, cards.length, visibleLimit])
 
   function isSelected(item: ShootAssetIndexItem): boolean {
     if (item.category === 'portrait') return recipe.portraits.some((asset) => asset.assetId === item.id)
@@ -215,10 +244,64 @@ export function AssetDrawer(): React.JSX.Element {
             </Button>
           </div>
 
+          {remoteAxis && facetGroups.length ? (
+            <div
+              className="flex items-center gap-2 overflow-x-auto pb-1"
+              data-facet-strip={axis}
+              role="group"
+              aria-label={`${AXIS_LABELS[axis]}二级分类`}
+            >
+              <button
+                type="button"
+                data-facet-all
+                aria-pressed={!facet}
+                onClick={() => setFacet(null)}
+                className={cn(
+                  'shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-caption transition-colors',
+                  !facet ? 'bg-ink font-semibold text-on-ink' : 'bg-panel text-ink hover:bg-well',
+                )}
+              >
+                全部 {facetBaseCount}
+              </button>
+              {facetGroups.map((group) => (
+                <div key={group.dim} className="flex shrink-0 items-center gap-1.5">
+                  <span className="shrink-0 text-caption text-ink-2">{group.label}</span>
+                  {group.values.map((entry) => {
+                    const active = facet?.dim === group.dim && facet.value === entry.value
+                    return (
+                      <button
+                        key={`${group.dim}:${entry.value}`}
+                        type="button"
+                        data-facet-dim={group.dim}
+                        data-facet-value={entry.value}
+                        aria-pressed={active}
+                        onClick={() => setFacet(active ? null : { dim: group.dim, value: entry.value })}
+                        className={cn(
+                          'shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-caption transition-colors',
+                          active ? 'bg-ink font-semibold text-on-ink' : 'bg-panel text-ink hover:bg-well',
+                        )}
+                      >
+                        {entry.value} {entry.count}
+                      </button>
+                    )
+                  })}
+                </div>
+              ))}
+            </div>
+          ) : null}
+
           <div className="flex items-center gap-2">
             <Input
               aria-label="搜索素材"
-              placeholder={`搜索${AXIS_LABELS[axis]}名字、作者或标签…`}
+              placeholder={
+                axis === 'portrait'
+                  ? '搜索人像名称、发型、分区或标签（中英文）…'
+                  : axis === 'outfit'
+                    ? '搜索服装名称、来源、季节或标签（中英文）…'
+                    : axis === 'pose'
+                      ? '搜索姿势名称、分类、视角或标签（中英文）…'
+                      : '搜索画风名称或描述…'
+              }
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               className="flex-1"
@@ -227,6 +310,9 @@ export function AssetDrawer(): React.JSX.Element {
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-ink-2">
             <span>{canSeeR18 ? '已显示成人向素材（安全模式已关）' : '安全模式开启中：仅显示 SFW 素材'}</span>
+            <span data-asset-count={cards.length}>
+              {axis === 'style' ? `共 ${cards.length} 个画风` : `共 ${cards.length} 条 / 已显示 ${shownCount} 条`}
+            </span>
             <span>
               已选：人像 {recipe.portraits.length} · 服装 {recipe.outfits.length} · 姿势 {recipe.poses.length} · 风格{' '}
               {recipe.styleIds.length}
@@ -234,12 +320,41 @@ export function AssetDrawer(): React.JSX.Element {
           </div>
 
           {!online ? <Notice tone="warn">当前网络处于离线状态。未缓存的图片缩略图会显示占位图，已下载原图的素材照常使用。</Notice> : null}
-          {stale ? <Notice tone="warn">素材列表可能过期：当前展示的是上次成功拉取并缓存在本机的列表。</Notice> : null}
+          {stale && assetIndexFallback === 'bundled' ? (
+            <Notice
+              tone="warn"
+              data-stale-notice
+              data-bundled-notice
+              title="原站暂时连不上，正在显示随包自带的兜底素材"
+              action={
+                <Button size="xs" onClick={() => void loadIndex(true)}>
+                  重试
+                </Button>
+              }
+            >
+              全量素材目录（人像 / 服装 / 姿势数千条）加载失败{staleReason ? `（${staleReason}）` : ''}
+              。现在只显示随包自带的 26 条兜底素材，不代表素材库只有这么多；请检查网络后点「重试」。
+            </Notice>
+          ) : stale ? (
+            <Notice
+              tone="warn"
+              data-stale-notice
+              title="素材列表已过期"
+              action={
+                <Button size="xs" onClick={() => void loadIndex(true)}>
+                  重新加载
+                </Button>
+              }
+            >
+              素材库暂时连不上{staleReason ? `（${staleReason}）` : ''}，现在显示的是 {fetchedAt ? dateTime(fetchedAt) : '之前'}
+              缓存到本机的旧列表，部分图片地址可能已经失效。
+            </Notice>
+          ) : null}
           {loadError ? (
             <Notice
               tone="warn"
               action={
-                <Button size="xs" onClick={() => void loadIndex()}>
+                <Button size="xs" onClick={() => void loadIndex(true)}>
                   重试
                 </Button>
               }
@@ -264,107 +379,125 @@ export function AssetDrawer(): React.JSX.Element {
 
           {!loading || cards.length ? (
             cards.length ? (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3" data-asset-grid={axis}>
-                {cards.map((card) => {
-                  if (card.kind === 'preset') {
-                    const { preset } = card
-                    const selected = recipe.styleIds.includes(preset.id)
-                    const views = presetSampleViews[preset.id] ?? []
-                    const localCount = (localStyleSamples[preset.id] ?? []).length
-                    const remoteFallback = !localCount
-                      ? remoteStyleItemsForPreset(assetIndex, preset.id, preset.label, canSeeR18)[0]
-                      : undefined
+              <>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3" data-asset-grid={axis}>
+                  {shownCards.map((card) => {
+                    if (card.kind === 'preset') {
+                      const { preset } = card
+                      const selected = recipe.styleIds.includes(preset.id)
+                      const views = presetSampleViews[preset.id] ?? []
+                      const localCount = (localStyleSamples[preset.id] ?? []).length
+                      const remoteFallback = !localCount
+                        ? remoteStyleItemsForPreset(assetIndex, preset.id, preset.label, canSeeR18)[0]
+                        : undefined
+                      return (
+                        <div
+                          key={preset.id}
+                          data-asset-card={preset.id}
+                          className={cn('flex flex-col rounded-lg bg-panel p-2.5', selected && 'outline-2 outline-accent')}
+                        >
+                          <StyleCoverThumb
+                            styleId={preset.id}
+                            label={preset.label}
+                            remoteFallback={remoteFallback}
+                            onOpen={() => setStyleLightboxId(preset.id)}
+                          />
+                          <button
+                            type="button"
+                            aria-label={`选择 ${preset.label}`}
+                            aria-pressed={selected}
+                            onClick={() => toggle(card)}
+                            className="mt-2 flex flex-col items-start gap-1 text-left"
+                          >
+                            <span className="text-control font-medium text-ink">{preset.label}</span>
+                            <span className="line-clamp-3 text-caption text-ink-2">{preset.prompt || '不加额外画风描述'}</span>
+                          </button>
+                          <div className="mt-auto flex items-center justify-between gap-2 pt-2 text-micro text-ink-2">
+                            <span>内置画风</span>
+                            <span data-style-sample-count={preset.id}>{views.length ? `${views.length} 张样片` : '暂无样片'}</span>
+                          </div>
+                        </div>
+                      )
+                    }
+
+                    const { item } = card
+                    const selected = isSelected(item)
+                    const fetching = fetchingKeys.includes(`id:${item.id}`)
+                    const author = item.author || card.sourceAuthor
+                    const creditText = `${author} · ${item.license}`
                     return (
                       <div
-                        key={preset.id}
-                        data-asset-card={preset.id}
-                        className={cn('flex flex-col rounded-lg bg-panel p-2.5', selected && 'outline-2 outline-accent')}
+                        key={item.id}
+                        data-asset-card={item.id}
+                        className={cn('flex flex-col overflow-hidden rounded-lg bg-panel', selected && 'outline-2 outline-accent')}
                       >
-                        <StyleCoverThumb
-                          styleId={preset.id}
-                          label={preset.label}
-                          remoteFallback={remoteFallback}
-                          onOpen={() => setStyleLightboxId(preset.id)}
-                        />
                         <button
                           type="button"
-                          aria-label={`选择 ${preset.label}`}
+                          aria-label={`选择 ${item.name}`}
                           aria-pressed={selected}
                           onClick={() => toggle(card)}
-                          className="mt-2 flex flex-col items-start gap-1 text-left"
+                          className="relative block aspect-square w-full overflow-hidden bg-well"
                         >
-                          <span className="text-control font-medium text-ink">{preset.label}</span>
-                          <span className="line-clamp-3 text-caption text-ink-2">{preset.prompt || '不加额外画风描述'}</span>
+                          <CachedAssetThumb sourceId={item.sourceId} assetId={item.id} name={item.name} />
+                          <span
+                            className="absolute left-1.5 top-1.5 max-w-[calc(100%-12px)] truncate rounded bg-panel px-1.5 py-0.5 text-micro text-ink"
+                            title={creditLabel({ source: card.sourceName, license: item.license })}
+                          >
+                            {card.sourceName}
+                          </span>
+                          {selected ? (
+                            <span className="absolute right-1.5 top-1.5 flex size-5 items-center justify-center rounded-full bg-accent text-on-accent">
+                              <Check className="size-3.5" strokeWidth={2.4} />
+                            </span>
+                          ) : null}
+                          {item.rating === 'r18' ? (
+                            <span className="absolute bottom-1.5 right-1.5">
+                              <Pill tone="warn">R18</Pill>
+                            </span>
+                          ) : null}
                         </button>
-                        <div className="mt-auto flex items-center justify-between gap-2 pt-2 text-micro text-ink-2">
-                          <span>内置画风</span>
-                          <span data-style-sample-count={preset.id}>{views.length ? `${views.length} 张样片` : '暂无样片'}</span>
+                        {fetching ? (
+                          <ProgressBar value={null} label={`正在下载 ${item.name} 原图`} className="w-full rounded-none" />
+                        ) : null}
+                        <div className="flex flex-col gap-1 p-2">
+                          <p className="truncate text-caption font-medium text-ink" title={item.name}>
+                            {item.name}
+                          </p>
+                          <p
+                            className="truncate text-caption text-ink-2"
+                            data-asset-credit={item.id}
+                            title={`${card.sourceName} · ${creditText}`}
+                          >
+                            {creditText}
+                          </p>
+                          <div className="mt-0.5 flex items-center justify-between gap-1">
+                            <Button size="xs" tone="ghost" onClick={() => setLightbox(item)}>
+                              详情
+                            </Button>
+                            <Button size="xs" tone={selected ? 'secondary' : 'ghost'} onClick={() => toggle(card)}>
+                              {selected ? '取消' : '选中'}
+                            </Button>
+                          </div>
                         </div>
                       </div>
                     )
-                  }
-
-                  const { item } = card
-                  const selected = isSelected(item)
-                  const fetching = fetchingKeys.includes(`id:${item.id}`)
-                  const author = item.author || card.sourceAuthor
-                  const creditText = `${author} · ${item.license}`
-                  return (
-                    <div
-                      key={item.id}
-                      data-asset-card={item.id}
-                      className={cn('flex flex-col overflow-hidden rounded-lg bg-panel', selected && 'outline-2 outline-accent')}
+                  })}
+                </div>
+                {hasMore ? (
+                  <div ref={loadMoreRef} data-load-more className="flex flex-col items-center gap-2 py-2 text-caption text-ink-2">
+                    <span>
+                      已显示 {shownCount} / {cards.length} 条，继续向下滚动加载更多
+                    </span>
+                    <Button
+                      size="xs"
+                      tone="ghost"
+                      onClick={() => setVisibleLimit((current) => Math.min(current + CATALOG_PAGE_SIZE, cards.length))}
                     >
-                      <button
-                        type="button"
-                        aria-label={`选择 ${item.name}`}
-                        aria-pressed={selected}
-                        onClick={() => toggle(card)}
-                        className="relative block aspect-square w-full overflow-hidden bg-well"
-                      >
-                        <CachedAssetThumb sourceId={item.sourceId} assetId={item.id} name={item.name} />
-                        <span
-                          className="absolute left-1.5 top-1.5 max-w-[calc(100%-12px)] truncate rounded bg-panel px-1.5 py-0.5 text-micro text-ink"
-                          title={creditLabel({ source: card.sourceName, license: item.license })}
-                        >
-                          {card.sourceName}
-                        </span>
-                        {selected ? (
-                          <span className="absolute right-1.5 top-1.5 flex size-5 items-center justify-center rounded-full bg-accent text-on-accent">
-                            <Check className="size-3.5" strokeWidth={2.4} />
-                          </span>
-                        ) : null}
-                        {item.rating === 'r18' ? (
-                          <span className="absolute bottom-1.5 right-1.5">
-                            <Pill tone="warn">R18</Pill>
-                          </span>
-                        ) : null}
-                      </button>
-                      {fetching ? <ProgressBar value={null} label={`正在下载 ${item.name} 原图`} className="w-full rounded-none" /> : null}
-                      <div className="flex flex-col gap-1 p-2">
-                        <p className="truncate text-caption font-medium text-ink" title={item.name}>
-                          {item.name}
-                        </p>
-                        <p
-                          className="truncate text-caption text-ink-2"
-                          data-asset-credit={item.id}
-                          title={`${card.sourceName} · ${creditText}`}
-                        >
-                          {creditText}
-                        </p>
-                        <div className="mt-0.5 flex items-center justify-between gap-1">
-                          <Button size="xs" tone="ghost" onClick={() => setLightbox(item)}>
-                            详情
-                          </Button>
-                          <Button size="xs" tone={selected ? 'secondary' : 'ghost'} onClick={() => toggle(card)}>
-                            {selected ? '取消' : '选中'}
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
+                      加载下一批
+                    </Button>
+                  </div>
+                ) : null}
+              </>
             ) : (
               <div className="rounded-lg bg-panel">
                 <EmptyState
@@ -496,8 +629,12 @@ function CachedAssetThumb({ sourceId, assetId, name }: { sourceId: string; asset
   const key = thumbKeyOf(sourceId, assetId)
   const url = useShootStore((state) => state.thumbUrls[key])
   const failed = useShootStore((state) => Boolean(state.thumbFailed[key]))
+  // A failed thumb under a stale index is usually a dead address, not an offline machine; say so.
+  const stale = useShootStore((state) => state.assetIndexStale)
   const markThumbFailed = useShootStore((state) => state.markThumbFailed)
   const requestThumbs = useShootStore((state) => state.requestThumbs)
+  // A reloaded index resets thumbFailed; asking again then gives a dead address a second chance.
+  const assetIndex = useShootStore((state) => state.assetIndex)
   const box = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
 
@@ -523,7 +660,7 @@ function CachedAssetThumb({ sourceId, assetId, name }: { sourceId: string; asset
 
   useEffect(() => {
     if (visible) requestThumbs([{ sourceId, id: assetId }])
-  }, [visible, sourceId, assetId, requestThumbs])
+  }, [visible, sourceId, assetId, requestThumbs, assetIndex])
 
   return (
     <div ref={box} data-thumb-for={assetId} className="size-full bg-well">
@@ -533,7 +670,7 @@ function CachedAssetThumb({ sourceId, assetId, name }: { sourceId: string; asset
         <div className="flex size-full flex-col items-center justify-center gap-1.5 p-3 text-center text-ink-2">
           <ImageIcon className="size-6" strokeWidth={1.6} />
           <span className="line-clamp-2 text-caption">{name}</span>
-          {failed ? <span className="text-micro text-ink-3">离线或未加载</span> : null}
+          {failed ? <span className="text-micro text-ink-3">{stale ? '地址可能已失效' : '离线或未加载'}</span> : null}
         </div>
       )}
     </div>

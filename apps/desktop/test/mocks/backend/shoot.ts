@@ -154,6 +154,10 @@ export interface ShootMockState {
   shootIndex: ShootAssetIndex
   /** When true shoot:asset-index marks the returned index as stale (offline fallback). */
   shootIndexStale?: boolean
+  /** Offline fallback kind the mock reports while stale (`cache` default, `bundled` = 26-item fallback notice). */
+  shootIndexFallback?: 'cache' | 'bundled'
+  /** Asset ids whose kind:'thumb' fetch fails, as a dead address or a rejected host would. */
+  shootThumbFailIds?: string[]
   /** Local style sample lists by preset id (shoot:styles-*). */
   shootStyles: Record<string, ShootStyleSample[]>
   /** Files returned by the mock image picker when upload omits `paths`. */
@@ -204,6 +208,7 @@ handlers.set(Ipc.shootAssetIndex, (_, { state }): ShootAssetIndexResponse => {
     stale,
     fetchedAt: NOW,
     ...(stale ? { error: '素材列表可能过期' } : {}),
+    ...(stale && state.shootIndexFallback ? { fallback: state.shootIndexFallback } : {}),
   }
 })
 handlers.set(Ipc.shootAssetFetch, (payload, { state }): ShootAssetFetchResult => {
@@ -215,6 +220,7 @@ handlers.set(Ipc.shootAssetFetch, (payload, { state }): ShootAssetFetchResult =>
     const path = `/fixture/projects/${input.projectId}/assets/${item.id}.png`
     return { kind, path, url: `clover://local?path=${encodeURIComponent(path)}`, width: 1024, height: 1024, cached: false }
   }
+  if (state.shootThumbFailIds?.includes(item.id)) throw new ShootMockError('E_SHOOT_FETCH', '素材下载失败（HTTP 404）')
   const path = `/fixture/data/cache/shoot-assets/thumbs/${item.sourceId}/${item.id}.jpg`
   return { kind, path, url: `clover://local?path=${encodeURIComponent(path)}`, width: 512, height: 512, cached: true }
 })

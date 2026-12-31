@@ -1,12 +1,12 @@
 ---
 status: current
 last-verified: 2026-12-31 (7542b1c)
-code: apps/desktop/src/renderer/src/pages/shoot/, apps/desktop/src/renderer/src/pages/Shoot.tsx, apps/desktop/src/shared/shoot/, apps/desktop/src/main/services/shoot.ts, apps/desktop/src/main/services/shootAssets.ts, apps/desktop/src/main/services/shootStyles.ts
+code: apps/desktop/src/renderer/src/pages/shoot/, apps/desktop/src/renderer/src/pages/Shoot.tsx, apps/desktop/src/shared/shoot/, apps/desktop/src/main/services/shoot.ts, apps/desktop/src/main/services/shootAssets.ts, apps/desktop/src/main/services/shootCatalog.ts, apps/desktop/src/main/services/shootStyles.ts
 ---
 
 # 快速出片 (shoot page)
 
-快速出片 (`/shoot`) expands portraits, outfits, poses and styles into one flat batch of engine jobs that do not carry `canvasId`, so the board's per-branch rules never block a batch. Main only persists batch documents and fetches remote asset metadata and pictures; the renderer's Zustand store and queue runner own task states. Asset pictures are never bundled with the app: metadata comes from a remote index and pictures load one by one from their source hosts at run time.
+快速出片 (`/shoot`) expands portraits, outfits, poses and styles into one flat batch of engine jobs that do not carry `canvasId`, so the board's per-branch rules never block a batch. Main only persists batch documents and fetches remote asset metadata and pictures; the renderer's Zustand store and queue runner own task states. Asset pictures are never bundled with the app: metadata is mapped at run time from the reference site's public JSON files (pose/portrait and four costume sources) into the existing index shape, cached under the data root, and pictures load one by one from their source hosts at run time. The 26-entry curated index stays bundled as the last offline fallback.
 
 ## Turning the page on and using it
 
@@ -15,7 +15,7 @@ The page sits behind `Settings.shootEnabled`, which defaults to `false` ([ADR-00
 Once on, pick in 设置 › 功能 › 出片 or open `/shoot` from the Rail:
 
 1. Pick assets on four horizontal strips: 人像, 服装, 姿势 and 风格. 风格 starts with `realistic` (写实人像写真) already selected, 姿势 is optional, 草稿模式 starts on, and 同时画 starts from `Settings.shootConcurrency` (default 2).
-   - 选人像 / 选服装 / 选姿势 / 选风格 opens the right-hand 素材库 sheet (`AssetDrawer`) for that category. A category capsule row switches between 人像, 服装, 姿势 and 风格; the search box filters by name, author or tag.
+   - 选人像 / 选服装 / 选姿势 / 选风格 opens the right-hand 素材库 sheet (`AssetDrawer`) for that category. A category capsule row switches between 人像, 服装, 姿势 and 风格. Under 人像 / 服装 / 姿势 a horizontally scrolling secondary-category strip shows facets derived from the real catalog fields with their item counts (人像: 发长 / 分区 / 发型; 服装: 分类 / 来源; 姿势: 视角 / 体系 / 体位); clicking a chip filters the grid and clicking again clears it. The search box matches across name, tags, hairstyle, pose description, costume source/season and English keywords, stacking with the selected secondary category. The grid renders `CATALOG_PAGE_SIZE` (60) cards first and loads the next batch when the sentinel nears the bottom (`IntersectionObserver`), with 「共 N 条 / 已显示 M 条」 shown above it.
    - 上传 on 人像 and 服装 imports local files through `studio:import-image` into the 出片 project assets. 随机捏人 adds a text-only portrait built from `APPEARANCE_WORD_BANK`.
    - 姿势 accepts a pose reference picture (a soft prompt cue in phase 1, never a control net) and a one-line description typed into 姿势描述 (press Enter to add).
    - Hover a selected thumbnail on a strip to press 换一个 (swaps to another item from the same category) or 移除. 高级 on the combo row holds 每组份数 (1/2/4/8 via `SHOOT_COPIES`), 出图尺寸, 参考强度 (slider 0.5–1.5, default 1) and 补充描述. With an engine that reports `vision_guidance` (`features.visionGuidance`), `taskRequest` in `submit.ts` sends `portraitStrength` as `vision_references.weight` (`plain + w * (with_images - plain)`: below 1 weakens, above 1 strengthens, engine range 0–2; 1.0 omits `weight` to avoid the extra cond pass). Without `vision_guidance`, `weight` is omitted and a note explains it draws at default strength.
@@ -33,10 +33,12 @@ Once on, pick in 设置 › 功能 › 出片 or open `/shoot` from the Rail:
 
 ## Where assets come from and the IPC contract
 
-Remote assets come from `Ipc.shootAssetIndex` (`shoot:asset-index`, no payload), which main's `fetchShootAssetIndex` answers with `ShootAssetIndexResponse`:
+Remote assets come from `Ipc.shootAssetIndex` (`shoot:asset-index`, optional `{ force?: boolean }`), which main's `fetchShootAssetCatalog` answers with `ShootAssetIndexResponse`:
 
-- `index` is `ShootAssetIndex` (`shared/types.ts`): `version`, `updatedAt`, `allowedHosts: string[]`, `sources: ShootAssetIndexSource[]` (`id`, `name`, `author`, `license`, `licenseUrl`, `homepage`, `rating`, `notes`, `bulkDownloadAllowed`) and flat `items: ShootAssetIndexItem[]` (`id`, `sourceId`, `name`, `category`, `thumb`, `full`, `author`, `license`, `licenseUrl`, `sourceUrl`, `rating`, `tags`, `nsfw`, `attribution`, `attributionNote`, `createdAt`). It matches `tools/shoot-index/schema.json`.
-- `stale: boolean` and `fetchedAt: string` (`error?: string` when `stale` is true) mark the last cached copy served after a failed refresh. The drawer and 素材来源与许可 page show 「素材列表可能过期」 when `stale` is true.
+- `index` is `ShootAssetIndex` (`shared/types.ts`): `version`, `updatedAt`, `allowedHosts: string[]`, `sources: ShootAssetIndexSource[]` (`id`, `name`, `author`, `license`, `licenseUrl`, `homepage`, `rating`, `notes`, `bulkDownloadAllowed`) and flat `items: ShootAssetIndexItem[]` (`id`, `sourceId`, `name`, `category`, `thumb`, `full`, `author`, `license`, `licenseUrl`, `sourceUrl`, `rating`, `tags`, `nsfw`, `attribution`, `attributionNote`, `createdAt`, optional `facets`). It matches `tools/shoot-index/schema.json`; `apps/desktop/resources/shoot-index.json` is the bundled 26-entry copy.
+- **Runtime full catalog:** `main/services/shootCatalog.ts` maps the six public JSON files (`pose-zh.json`, `portrait-zh.json`, `costume-zh.json`, `costume-anime-zh.json`, `costume-gia-anime-zh.json`, `costume-shisei-zh.json`) using their real fields. Outfits split into four sources by the real `source` field: `gia-costumes` (ギア 写实), `gia-anime-costumes` (ギア 动漫), `shisei-costumes` (Shisei 中国历代, CC0-1.0) and `charadb-costumes` (たき AI · CharaDB). `allowedHosts` covers `ai-pose-gallery.anhao.app`, `ai-costume-gallery.pages.dev`, `ai-costume-anime-gallery.pages.dev` and `charadb-2fi.pages.dev`. The mapped catalog is cached for six hours in `<data root>/cache/shoot-catalog.json`; nothing is written to the repository and no picture is downloaded by the metadata fetch. Items are deduplicated against the bundled 26 entries by `sourceId + category + picture file name`.
+- `stale: boolean`, `fetchedAt: string`, `error?: string` and `fallback?: 'cache' | 'bundled'` mark an offline answer. Origin failure serves the cached full catalog plus bundled entries (`fallback: 'cache'`, 「素材列表已过期」 notice with 重新加载), or the bundled 26 entries only when no cache exists (`fallback: 'bundled'`, notice says it is the bundled fallback and not the real catalog size, with 重试 calling `shoot:asset-index` with `{ force: true }`). Both retry buttons force a refresh.
+- **Safe mode ratings:** poses in 全身单人・性感系 / 双人缠绵 and categories 性感・大胆系 / 挤胸・强调事业线系, plus outfits in 内衣・睡衣 / 性感穿搭 or marked 敏感, carry `rating: 'r18'` / `nsfw: true` and stay hidden while 安全模式 is on.
 
 `Ipc.shootAssetFetch` (`shoot:asset-fetch`) takes `{ sourceId, assetId, projectId, kind?: 'thumb' | 'full' }` (validated by `schemas.shootAssetFetch`) and answers `ShootAssetFetchResult`:
 
@@ -50,7 +52,11 @@ Other batch channels: `shoot:list` (`Ipc.shootList`) returns `ShootBatch[]`, `sh
 - Attribution before selection: the 素材库 sheet opens with a notice explaining that pictures are referenced from public galleries at run time, credited in the UI, and never bundled or mirrored. Every remote card carries a source badge and an `作者 · 许可` line; 详情 shows source, author, license link, `attributionNote`, the original page link and 「本软件在运行时引用该图，不随软件分发」.
 - `/shoot/credits` (`CreditsPage`, linked from the page header, drawer footer and 设置 › 功能 › 出片) lists every `index.sources` entry with its author, license name and link, homepage, notes and `bulkDownloadAllowed`. It also states the app's practice for each source's terms:
   - anhao portrait library (CC0 1.0): free to use one picture at a time as a generation reference, credit appreciated but not required.
-  - Hand-picked costume subsets (`curated-outfits`): used one picture at a time as a generation reference only; bulk download, automated scraping, redistribution and mirroring are forbidden. Only a curated subset of metadata is indexed, never a full-site crawl.
+  - anhao pose library (`AI-Reference-Only`): free for personal study and AI generation reference; resale or paid distribution is forbidden.
+  - ギア 写实服装 / ギア 动漫服装 (`AI-Reference-Only`): free for AI generation reference, credit optional; bulk download, redistribution, mirroring and reposting are forbidden.
+  - Shisei 中国历代 (`CC0-1.0`): AI-generated historical costume reference, attribution requested by the author.
+  - CharaDB 二次元 (CharaDB image terms, not MIT/CC0): free to use without credit, but no redistribution/repost/resale of the images, no real people or minors, and the base model terms also apply.
+  - All sources are referenced one picture at a time at run time; the app never bulk-downloads or mirrors them.
 - Generated images do not burn an attribution watermark. The credits for every asset used by a task are frozen into `ShootTask.credits` at enqueue time and shown on the card's detail line.
 - Safe mode (`Settings.shootSfwOnly`, default `true`) hides items and sources whose `rating` is `r18` or `nsfw: true`, in both the drawer and store selection helpers (`canUseAsset`). Turning 安全模式 off opens `AgeGate` (「部分素材仅适合成年人。请确认你已满 18 岁。」). Only 我已满 18 岁 persists `shootAdultConfirmed: true` together with `shootSfwOnly: false`, and the drawer also requires `shootAdultConfirmed === true && shootSfwOnly === false` before showing r18 items.
 
@@ -97,4 +103,4 @@ All channels are declared in `shared/channels.ts`, validated by `shared/schemas.
 
 ## Not built yet
 
-Pose control adapters (depth / skeleton control), bulk metadata beyond curated outfit subsets, and in-page 精修 (hires re-run) of selected pictures are out of phase 1 scope; 精修 today goes through 发送到画板 or 作品.
+Pose control adapters (depth / skeleton control) and in-page 精修 (hires re-run) of selected pictures are out of phase 1 scope; 精修 today goes through 发送到画板 or 作品. The 1,000 original character cards (`character-zh.json`) are intentionally not wired into the four shoot axes yet; that is a second-phase item. The pose JSON has no depth-image flag or entries, so the pose secondary categories use the real fields (视角 / 体系 / 体位) only.

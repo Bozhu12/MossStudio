@@ -1,7 +1,8 @@
 /**
  * 快速出片 (`/shoot`): feature flag on the rail, selecting a 1x2x2 matrix and
  * running its 4 cards through 排队中 -> 正在画 -> 完成, pause/cancel semantics,
- * batchPolicy retry countdown, age gate hiding r18, credits page, settings items,
+ * batchPolicy retry countdown, age gate hiding r18, credits page, the stale-index
+ * notice (reason, cached time, dead-address thumbs, reload), settings items,
  * and light/dark screenshots passing the visual audit.
  */
 import { expect, describe, it } from 'vitest'
@@ -14,6 +15,11 @@ const AXIS_STRIP_ALLOW: AuditAllowance[] = [
     selector: '[data-axis-strip]',
     rules: ['overflow'],
     reason: 'Each axis strip scrolls horizontally inside its own container; partially clipped items stay within the page scroll box.',
+  },
+  {
+    selector: '[data-facet-strip]',
+    rules: ['overflow'],
+    reason: 'The secondary-category chip strip scrolls horizontally inside the drawer; clipped chips stay within the drawer scroll box.',
   },
 ]
 
@@ -422,6 +428,46 @@ describe('shoot page', () => {
     expect(await page.evaluate(() => window.location.hash)).toBe('#/shoot')
   })
 
+  it('announces a stale index with its reason, marks dead thumbs as dead addresses and reloads into a fresh list', async () => {
+    const page = await openShoot(app, {
+      seed: () => {
+        window.__mock.state.shootIndexStale = true
+        window.__mock.state.shootThumbFailIds = ['anhao-portrait-001']
+      },
+    })
+    const root = page.locator('[data-page="/shoot"]')
+    const drawer = page.getByRole('dialog', { name: '素材库' })
+    await root.getByRole('button', { name: '选人像' }).click()
+
+    // The offline fallback is never shown as a healthy list: title, reason and cached time are visible.
+    const staleNotice = drawer.locator('[data-stale-notice]')
+    await staleNotice.waitFor()
+    expect(await staleNotice.innerText()).toContain('素材列表已过期')
+    expect(await staleNotice.innerText()).toContain('缓存到本机的旧列表')
+    // A thumb that fails under a stale list is reported as a dead address, not as "offline".
+    const deadCard = drawer.locator('[data-asset-card="anhao-portrait-001"]')
+    await deadCard.getByText('地址可能已失效').waitFor()
+    expect(await deadCard.getByText('离线或未加载').count()).toBe(0)
+    await app.screenshot('shoot-drawer-stale-light')
+
+    // 重新加载 asks main again; a fresh answer drops the notice and the card asks for its thumb again.
+    await page.evaluate(() => {
+      window.__mock.state.shootIndexStale = false
+      window.__mock.state.shootThumbFailIds = []
+    })
+    await staleNotice.getByRole('button', { name: '重新加载' }).click()
+    await expect.poll(() => staleNotice.count()).toBe(0)
+    await expect
+      .poll(() =>
+        deadCard.locator('img').evaluate((el) => {
+          const image = el as HTMLImageElement
+          return image.complete && image.naturalWidth > 0
+        }),
+      )
+      .toBe(true)
+    expect(await deadCard.getByText('地址可能已失效').count()).toBe(0)
+  })
+
   it('renders dark theme recipe, drawer and completed results with clean visual audit and screenshots', async () => {
     const page = await openShoot(app, { theme: 'dark', settings: { shootConcurrency: 1 } })
     const root = page.locator('[data-page="/shoot"]')
@@ -631,5 +677,170 @@ describe('shoot page', () => {
     await expect.poll(() => newCoverImg.evaluate((el) => (el as HTMLImageElement).getAttribute('src') ?? '')).toContain('brand-new-sample')
     await expect(drawer.locator('[data-style-sample-count="realistic"]').innerText()).resolves.toBe('3 张样片')
     await expectVisualRules(page, 'shoot style cards after admin dark', AXIS_STRIP_ALLOW)
+  })
+
+  it('browses a large runtime catalog with facet chips, cross-field search, incremental paging and counts', async () => {
+    const page = await openShoot(app, {
+      theme: 'light',
+      seed: () => {
+        const mock = window.__mock
+        const base = mock.state.shootIndex
+        const portraitSource = base.sources[0]!
+        const outfitSource = base.sources[1]!
+        const mk = (overrides: Record<string, unknown>) => ({
+          author: 'ギア (@giaaibusi)',
+          license: 'CC0-1.0',
+          licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
+          sourceUrl: 'https://ai-pose-gallery.anhao.app/placeholder/item',
+          rating: 'sfw',
+          tags: [],
+          nsfw: false,
+          attribution: false,
+          attributionNote: 'fixture',
+          createdAt: '2026-12-31',
+          ...overrides,
+        })
+        const items: Array<Record<string, unknown>> = []
+        for (let i = 1; i <= 130; i += 1) {
+          const hairLength = i % 2 === 1 ? '短发' : '长发'
+          const section = i % 3 === 0 ? '造型氛围' : '正脸参考'
+          const hairstyle = i % 5 === 0 ? '空气刘海' : '标准基础款'
+          items.push(
+            mk({
+              id: `p-${String(i).padStart(3, '0')}`,
+              sourceId: portraitSource.id,
+              name: `人像 ${i}`,
+              category: 'portrait',
+              thumb: `https://assets.shoot.test/portraits/p-${i}-thumb.jpg`,
+              full: `https://assets.shoot.test/portraits/p-${i}-full.png`,
+              tags: ['人像', section, hairLength, hairstyle],
+              facets: { hairLength: [hairLength], section: [section], hairstyle: [hairstyle] },
+            }),
+          )
+        }
+        for (let i = 1; i <= 30; i += 1) {
+          const category = i % 2 === 0 ? '春季穿搭' : '夏季穿搭'
+          items.push(
+            mk({
+              id: `o-${String(i).padStart(3, '0')}`,
+              sourceId: outfitSource.id,
+              name: i % 5 === 0 ? `象牙白针织衫 ${i}` : `日常穿搭 ${i}`,
+              category: 'outfit',
+              thumb: `https://assets.shoot.test/outfits/o-${i}-thumb.jpg`,
+              full: `https://assets.shoot.test/outfits/o-${i}-full.png`,
+              author: 'あぎ / ギア (@giaaibusi)',
+              license: 'AI-Reference-Only',
+              licenseUrl: 'https://ai-costume-gallery.pages.dev/',
+              sourceUrl: `https://ai-costume-gallery.pages.dev/#o-${i}`,
+              tags: ['服装', category, 'ギア 写实', i % 5 === 0 ? 'ivory knit' : 'casual'],
+              facets: { category: [category], origin: ['ギア 写实'] },
+            }),
+          )
+        }
+        for (let i = 1; i <= 20; i += 1) {
+          const angle = i % 2 === 0 ? '侧面' : '正面'
+          items.push(
+            mk({
+              id: `s-${String(i).padStart(3, '0')}`,
+              sourceId: portraitSource.id,
+              name: `站姿・S形站姿 ${i}（${angle}）`,
+              category: 'pose',
+              thumb: `https://assets.shoot.test/poses/s-${i}-thumb.jpg`,
+              full: `https://assets.shoot.test/poses/s-${i}-full.png`,
+              tags: ['姿势', '站姿', angle, '全身单人・标准系'],
+              facets: { angle: [angle], system: ['全身单人・标准系'], poseType: ['站姿'] },
+            }),
+          )
+        }
+        mock.state.shootIndex = { ...base, items: items as unknown as typeof base.items }
+      },
+    })
+    const root = page.locator('[data-page="/shoot"]')
+    await root.getByRole('button', { name: '选人像' }).click()
+    const drawer = page.getByRole('dialog', { name: '素材库' })
+    await drawer.locator('[data-asset-card]').first().waitFor()
+
+    // First page only, with total/shown counts.
+    await expect(drawer.locator('[data-asset-card]').count()).resolves.toBe(60)
+    await expect(drawer.locator('[data-asset-count]').innerText()).resolves.toBe('共 130 条 / 已显示 60 条')
+    expect(await drawer.locator('[data-asset-card="p-130"]').count()).toBe(0)
+
+    // Secondary categories come from the real facet fields and show counts.
+    const shortChip = drawer.locator('[data-facet-dim="hairLength"][data-facet-value="短发"]')
+    await expect(shortChip.innerText()).resolves.toContain('短发')
+    await expect(shortChip.innerText()).resolves.toContain('65')
+    await expect(drawer.locator('[data-facet-dim="section"][data-facet-value="造型氛围"]').innerText()).resolves.toContain('43')
+    await shortChip.click()
+    await expect(drawer.locator('[data-asset-count]').innerText()).resolves.toBe('共 65 条 / 已显示 60 条')
+    expect(await drawer.locator('[data-asset-card="p-001"]').count()).toBe(1)
+    expect(await drawer.locator('[data-asset-card="p-002"]').count()).toBe(0)
+
+    // Search stacks on top of the selected secondary category (Chinese hairstyle name).
+    await drawer.getByLabel('搜索素材').fill('空气刘海')
+    await expect(drawer.locator('[data-asset-count]').innerText()).resolves.toBe('共 13 条 / 已显示 13 条')
+    expect(await drawer.locator('[data-asset-card="p-005"]').count()).toBe(1)
+    expect(await drawer.locator('[data-asset-card="p-010"]').count()).toBe(0)
+
+    // Clear search and facet, then scroll near the bottom to load the next batch.
+    await drawer.getByLabel('搜索素材').fill('')
+    await drawer.locator('[data-facet-all]').click()
+    await expect(drawer.locator('[data-asset-count]').innerText()).resolves.toBe('共 130 条 / 已显示 60 条')
+    await drawer.locator('[data-load-more]').scrollIntoViewIfNeeded()
+    await expect.poll(() => drawer.locator('[data-asset-count]').innerText()).toBe('共 130 条 / 已显示 120 条')
+    await drawer.locator('[data-load-more]').scrollIntoViewIfNeeded()
+    await expect.poll(() => drawer.locator('[data-asset-count]').innerText()).toBe('共 130 条 / 已显示 130 条')
+    expect(await drawer.locator('[data-asset-card="p-130"]').count()).toBe(1)
+    await expectVisualRules(page, 'shoot catalog facets and paging light', AXIS_STRIP_ALLOW)
+    await app.screenshot('shoot-catalog-facets-light')
+
+    // Outfit axis: source + category facets and English keyword search.
+    await drawer.locator('[data-drawer-axis="outfit"]').click()
+    await expect(drawer.locator('[data-facet-dim="origin"][data-facet-value="ギア 写实"]').innerText()).resolves.toContain('30')
+    await expect(drawer.locator('[data-facet-dim="category"][data-facet-value="春季穿搭"]').innerText()).resolves.toContain('15')
+    await drawer.getByLabel('搜索素材').fill('ivory knit')
+    await expect(drawer.locator('[data-asset-count]').innerText()).resolves.toBe('共 6 条 / 已显示 6 条')
+    await expect(drawer.locator('[data-asset-credit="o-005"]').innerText()).resolves.toContain('あぎ / ギア (@giaaibusi)')
+    await expect(drawer.locator('[data-asset-credit="o-005"]').innerText()).resolves.toContain('AI-Reference-Only')
+    await drawer.getByLabel('搜索素材').fill('')
+
+    // Pose axis: angle/system/poseType facets and Chinese description search.
+    await drawer.locator('[data-drawer-axis="pose"]').click()
+    await expect(drawer.locator('[data-facet-dim="angle"][data-facet-value="侧面"]').innerText()).resolves.toContain('10')
+    await expect(drawer.locator('[data-facet-dim="poseType"][data-facet-value="站姿"]').innerText()).resolves.toContain('20')
+    await drawer.getByLabel('搜索素材').fill('S形站姿')
+    await expect(drawer.locator('[data-asset-count]').innerText()).resolves.toBe('共 20 条 / 已显示 20 条')
+    await drawer.locator('[data-facet-dim="angle"][data-facet-value="侧面"]').click()
+    await expect(drawer.locator('[data-asset-count]').innerText()).resolves.toBe('共 10 条 / 已显示 10 条')
+    await drawer.getByRole('button', { name: '选好了' }).click()
+    await expect.poll(() => drawer.count()).toBe(0)
+  })
+
+  it('explains the bundled 26-entry offline fallback and retries with force', async () => {
+    const page = await openShoot(app, {
+      theme: 'light',
+      seed: () => {
+        window.__mock.state.shootIndexStale = true
+        window.__mock.state.shootIndexFallback = 'bundled'
+      },
+    })
+    const root = page.locator('[data-page="/shoot"]')
+    await root.getByRole('button', { name: '选人像' }).click()
+    const drawer = page.getByRole('dialog', { name: '素材库' })
+    const notice = drawer.locator('[data-bundled-notice]')
+    await notice.waitFor()
+    await expect(notice.innerText()).resolves.toContain('随包自带的 26 条兜底素材')
+    await expect(notice.innerText()).resolves.toContain('不代表素材库只有这么多')
+    await expect(notice.innerText()).resolves.toContain('素材列表可能过期')
+    // Not a blank screen: the bundled entries still render.
+    expect(await drawer.locator('[data-asset-card]').count()).toBeGreaterThan(0)
+
+    await page.evaluate(() => {
+      window.__mock.state.shootIndexStale = false
+      window.__mock.state.shootIndexFallback = undefined
+    })
+    await notice.getByRole('button', { name: '重试' }).click()
+    await expect.poll(() => notice.count()).toBe(0)
+    const calls = await app.calls<{ force?: boolean }>('shoot:asset-index')
+    expect(calls.at(-1)).toEqual({ force: true })
   })
 })

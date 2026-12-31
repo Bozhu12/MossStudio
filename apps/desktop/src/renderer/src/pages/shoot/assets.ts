@@ -15,7 +15,12 @@ export type ShootCatalogItem = ShootAssetIndexItem
 export interface NormalizedIndexReply {
   index: ShootAssetIndex
   stale: boolean
+  /** When main last fetched this copy (ISO); a stale copy keeps the time of its last success. */
+  fetchedAt?: string
+  /** Main's last refresh error; present only on a stale copy. */
   error?: string
+  /** Offline fallback kind from main: cached full catalog or the bundled 26-item index. */
+  fallback?: 'cache' | 'bundled'
 }
 
 /** Unwraps ShootAssetIndexResponse (or accepts a bare ShootAssetIndex for tests). */
@@ -34,7 +39,9 @@ export function normalizeIndexReply(reply: unknown): NormalizedIndexReply {
       items: index.items,
     },
     stale: Boolean(wrapped && 'stale' in wrapped ? wrapped.stale : false),
+    ...(typeof wrapped?.fetchedAt === 'string' ? { fetchedAt: wrapped.fetchedAt } : {}),
     ...(wrapped?.error ? { error: wrapped.error } : {}),
+    ...(wrapped?.fallback === 'cache' || wrapped?.fallback === 'bundled' ? { fallback: wrapped.fallback } : {}),
   }
 }
 
