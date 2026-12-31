@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, truncateSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { dialog, ipcMain, protocol } from '@test/mocks/electron'
@@ -100,6 +100,13 @@ describe('shoot style gallery storage and manifest', () => {
 
     const missing = await invoke(Ipc.shootStylesImage, { styleId: 'anime', imageId: 'img-9999' })
     expect(missing).toMatchObject({ ok: false, error: { code: 'E_NOT_FOUND' } })
+  })
+
+  it('reports a readable E_NOT_FOUND instead of crashing when a manifest sample file disappeared from disk', async () => {
+    seedGenerated('shinkai', 1)
+    rmSync(join(styleDir('shinkai'), 'images', 'img-0001.png'))
+    const missing = await invoke(Ipc.shootStylesImage, { styleId: 'shinkai', imageId: 'img-0001' })
+    expect(missing).toMatchObject({ ok: false, error: { code: 'E_NOT_FOUND', message: '样片文件已不在本机上' } })
   })
 
   it('serves style samples over clover:// while refusing paths outside the style root', async () => {

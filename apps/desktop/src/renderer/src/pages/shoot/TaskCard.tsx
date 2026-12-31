@@ -70,6 +70,7 @@ export function TaskCard({
   const portraitName = task.combo.portrait.name || '人像'
   const outfitName = task.combo.outfit?.name ?? '自由穿搭'
   const summary = `${portraitName} × ${outfitName} · ${task.combo.style.label}`
+  const styleReference = task.combo.styleReference
   const label = statusLabel(task, nowMs)
   const creditsText = task.credits.length
     ? `素材来源：${[...new Set(task.credits.map((credit) => `${credit.source}（${credit.license}）`))].join('、')}`
@@ -99,6 +100,7 @@ export function TaskCard({
       data-shoot-task={task.id}
       data-task-state={task.state}
       data-job-id={task.jobId ?? ''}
+      data-task-style-reference={styleReference?.imageId ?? ''}
       className="flex flex-col overflow-hidden rounded-xl bg-panel"
     >
       <div className="relative aspect-square w-full bg-well">
@@ -132,6 +134,7 @@ export function TaskCard({
           <Tag className="max-w-full truncate">{portraitName}</Tag>
           <Tag className="max-w-full truncate">{outfitName}</Tag>
           <Tag className="max-w-full truncate">{task.combo.style.label}</Tag>
+          {styleReference ? <Tag className="max-w-full truncate">风格参考 {styleReference.imageId}</Tag> : null}
         </div>
         <div className="flex items-center justify-between gap-2">
           <Pill tone={STATE_TONE[task.state]}>{label}</Pill>

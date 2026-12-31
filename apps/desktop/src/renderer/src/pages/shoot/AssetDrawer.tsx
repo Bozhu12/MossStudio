@@ -16,7 +16,7 @@ import { useShootStore } from './shootStore'
 import { cloverUrl } from '../../lib/clover'
 import { StyleCoverThumb } from './StyleCoverThumb'
 import { StyleSampleLightbox } from './StyleSampleLightbox'
-import { mergeStyleSamples, remoteStyleItemsForPreset } from './styleSamples'
+import { mergeStyleSamples, remoteStyleItemsForPreset, type StyleSampleView } from './styleSamples'
 
 /** Remote index item plus the matching source metadata for badges and terms. */
 interface RemoteCard {
@@ -58,6 +58,7 @@ export function AssetDrawer(): React.JSX.Element {
   const thumbUrls = useShootStore((state) => state.thumbUrls)
   const toggleCatalogItem = useShootStore((state) => state.toggleCatalogItem)
   const toggleStyle = useShootStore((state) => state.toggleStyle)
+  const selectStyleSample = useShootStore((state) => state.selectStyleSample)
   const settings = useApp((state) => state.settings)
   const toast = useToast()
   const copy = useCopyText()
@@ -175,6 +176,17 @@ export function AssetDrawer(): React.JSX.Element {
   }, [assetIndex, canSeeR18, localStyleSamples])
 
   const activeStylePreset = styleLightboxId ? SHOOT_STYLE_PRESETS.find((preset) => preset.id === styleLightboxId) : undefined
+
+  async function handleSelectSample(sample: StyleSampleView): Promise<void> {
+    if (!activeStylePreset) return
+    const result = await selectStyleSample(activeStylePreset.id, sample.id)
+    if (!result.ok) {
+      toast.push(result.message, 'error')
+      return
+    }
+    setStyleLightboxId(null)
+    toast.push(`已选用这张样片作为「${activeStylePreset.label}」的风格参考图`, 'success')
+  }
 
   useEffect(() => {
     if (lightbox) requestThumbs([{ sourceId: lightbox.sourceId, id: lightbox.id }])
@@ -541,12 +553,14 @@ export function AssetDrawer(): React.JSX.Element {
         presetLabel={activeStylePreset?.label ?? '画风'}
         items={activeStylePreset ? (presetSampleViews[activeStylePreset.id] ?? []) : []}
         initialIndex={0}
+        styleReference={recipe.styleReference}
         onClose={() => setStyleLightboxId(null)}
         onSelectStyle={() => {
           if (!activeStylePreset) return
           if (!recipe.styleIds.includes(activeStylePreset.id)) toggleStyle(activeStylePreset.id)
           setStyleLightboxId(null)
         }}
+        onUseSample={handleSelectSample}
       />
 
       <Modal

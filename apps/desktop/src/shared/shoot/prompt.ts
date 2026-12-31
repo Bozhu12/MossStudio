@@ -31,7 +31,7 @@ export interface CompileShootOptions {
 }
 
 export interface ShootVisionBudgetItem {
-  role: 'portrait' | 'outfit' | 'pose'
+  role: 'portrait' | 'outfit' | 'pose' | 'style'
   path: string
   maxPixels: number
 }
@@ -84,6 +84,9 @@ export function compileShootPrompt(combo: ShootCombo, options: CompileShootOptio
   const portraitPath = localOf(combo.portrait)
   const outfitPath = localOf(combo.outfit)
   const posePath = localOf(combo.pose?.asset)
+  // A style sample belongs to one preset; ignore it when the combo carries another style.
+  const styleReference = combo.styleReference?.styleId === combo.style.id ? combo.styleReference : undefined
+  const styleReferencePath = styleReference?.path?.trim() || undefined
 
   // Person line: keep the same face; text-only portraits (随机捏人) carry their appearance in name/tags.
   const portraitTags = combo.portrait.tags?.filter(Boolean).join('、')
@@ -103,8 +106,12 @@ export function compileShootPrompt(combo: ShootCombo, options: CompileShootOptio
   const poseAction = poseDescription || (posePath ? '参考姿势图中的动作与身体朝向' : '自然站姿，肢体舒展，神态放松')
   const poseLine = `姿势：${poseAction}，${cameraFor(poseDescription)}`
 
-  // Style line: text preset only in phase 1; extraPrompt rides with the style/scene description.
-  const styleLine = `风格：${joinText([combo.style.prompt || '自然干净画面质感', options.extraPrompt])}`
+  // Style line: prompt preset plus, when chosen, a hint that the sample picture carries the look.
+  const styleLine = `风格：${joinText([
+    combo.style.prompt || '自然干净画面质感',
+    options.extraPrompt,
+    styleReferencePath ? '画风、色彩与笔触参考所选风格样片' : undefined,
+  ])}`
   const prompt = [personLine, outfitLine, poseLine, styleLine, '无文字水印'].join('\n')
   const negative = joinText([combo.style.negative, '文字，水印，标志，低画质，模糊，五官扭曲，多余手指'])
 
@@ -139,6 +146,10 @@ export function compileShootPrompt(combo: ShootCombo, options: CompileShootOptio
       ...(outfitPath ? [{ role: 'outfit' as const, path: outfitPath, maxPixels: REFERENCE_MAX_PIXELS }] : []),
       ...(posePath ? [{ role: 'pose' as const, path: posePath, maxPixels: REFERENCE_MAX_PIXELS }] : []),
     ].slice(0, SHOOT_DEFAULT_VISION_MAX)
+  }
+  // The selected style sample takes the free 4th vision slot without changing portrait/outfit/pose slots.
+  if (styleReferencePath && visionBudget.length < SHOOT_MAX_REFERENCES && !visionBudget.some((item) => item.path === styleReferencePath)) {
+    visionBudget.push({ role: 'style', path: styleReferencePath, maxPixels: REFERENCE_MAX_PIXELS })
   }
 
   let visionPaths = visionBudget.map((item) => item.path)

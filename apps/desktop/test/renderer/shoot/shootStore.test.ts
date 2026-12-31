@@ -144,10 +144,15 @@ describe('shootStore', () => {
     const index = backend.state.shootIndex
     const okReply = normalizeIndexReply({ index, stale: false, fetchedAt: index.updatedAt })
     expect(okReply.stale).toBe(false)
+    expect(okReply.fetchedAt).toBe(index.updatedAt)
     expect(okReply.index.items[0]!.category).toBe('portrait')
 
     const staleReply = normalizeIndexReply({ index, stale: true, fetchedAt: index.updatedAt, error: '网络不可用' })
     expect(staleReply.stale).toBe(true)
     expect(staleReply.error).toBe('网络不可用')
+    expect(staleReply.fetchedAt).toBe(index.updatedAt)
+
+    // A bare index (tests, older main) has no wrapper: nothing to show as time or reason.
+    expect(normalizeIndexReply(index).fetchedAt).toBeUndefined()
   })
 })

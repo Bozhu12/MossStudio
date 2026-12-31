@@ -58,6 +58,18 @@ export const shootStylePresetSchema = z.object({
   lora: shootLoraSchema.optional(),
 })
 
+/** Local style sample chosen in the lightbox as the task's style reference picture. */
+export const shootStyleReferenceSchema = z.object({
+  styleId: z.string().min(1).max(80),
+  imageId: z.string().min(1).max(120),
+  /** Runtime-resolved local path of the sample, validated by main's styles-image handler. */
+  path: pathLike,
+  /** Manifest-relative sample file (`images/img-0001.png`), kept for display only. */
+  file: z.string().min(1).max(300).optional(),
+  author: z.string().max(300).optional(),
+  license: z.string().max(300).optional(),
+})
+
 export const SHOOT_COPIES = [1, 2, 4, 8] as const
 export const shootCopiesSchema = z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)])
 
@@ -67,6 +79,7 @@ export const shootRecipeSchema = z.object({
   outfits: z.array(shootAssetRefSchema).max(MAX_BATCH_TASKS),
   poses: z.array(shootPoseSchema).max(MAX_BATCH_TASKS),
   styleIds: z.array(z.string().min(1).max(80)).max(32),
+  styleReference: shootStyleReferenceSchema.optional(),
   copies: shootCopiesSchema,
   draft: z.boolean(),
   size: z.object({ width: dimension, height: dimension }).refine((size) => withinPixelBudget(size), PIXEL_BUDGET_MESSAGE),
@@ -79,6 +92,7 @@ export const shootComboSchema = z.object({
   outfit: shootAssetRefSchema.optional(),
   pose: shootPoseSchema.optional(),
   style: shootStylePresetSchema,
+  styleReference: shootStyleReferenceSchema.optional(),
 })
 
 export const SHOOT_TASK_STATES = ['queued', 'sending', 'running', 'waiting', 'done', 'failed', 'cancelled'] as const
@@ -185,6 +199,7 @@ export type ShootCredit = z.infer<typeof shootCreditSchema>
 export type ShootAssetRef = z.infer<typeof shootAssetRefSchema>
 export type ShootPose = z.infer<typeof shootPoseSchema>
 export type ShootStylePreset = z.infer<typeof shootStylePresetSchema>
+export type ShootStyleReference = z.infer<typeof shootStyleReferenceSchema>
 export type ShootCopies = z.infer<typeof shootCopiesSchema>
 export type ShootRecipe = z.infer<typeof shootRecipeSchema>
 export type ShootCombo = z.infer<typeof shootComboSchema>

@@ -176,6 +176,61 @@ describe('shoot queue runner', () => {
     expect(postedBodies[1]!['seed']).not.toBe(firstSeed)
   })
 
+  it('resolves the selected style sample at enqueue time and sends it as the last vision reference', async () => {
+    const samplePath = '/fixture/data/shoot/styles/realistic/images/img-0002-800x1000.png'
+    backend.state.shootStyles.realistic = [
+      {
+        id: 'img-0002',
+        file: 'images/img-0002.png',
+        source: 'uploaded',
+        author: '',
+        license: '本地上传',
+        createdAt: '2026-12-31',
+        path: samplePath,
+        url: `clover://local?path=${encodeURIComponent(samplePath)}`,
+      },
+    ]
+    resetStore({
+      outfits: [],
+      styleReference: { styleId: 'realistic', imageId: 'img-0002', path: '/stale/path/img-0002.png', file: 'images/img-0002.png' },
+    })
+    const runner = makeRunner()
+    await runner.start()
+    const started = await runner.startNewBatch()
+    expect(started.ok).toBe(true)
+    await vi.waitFor(() => expect(postedBodies).toHaveLength(1))
+    expect(postedBodies[0]!['visionReferences']).toEqual({ paths: ['/assets/p1.png', samplePath], maxPixels: 100_000 })
+    expect(useShootStore.getState().recipe.styleReference?.path).toBe(samplePath)
+  })
+
+  it('refuses to start with a readable error when the chosen style sample file is gone', async () => {
+    const samplePath = '/fixture/data/shoot/styles/realistic/images/img-0002-800x1000.png'
+    backend.state.shootStyles.realistic = [
+      {
+        id: 'img-0002',
+        file: 'images/img-0002.png',
+        source: 'uploaded',
+        author: '',
+        license: '本地上传',
+        createdAt: '2026-12-31',
+        path: samplePath,
+        url: `clover://local?path=${encodeURIComponent(samplePath)}`,
+      },
+    ]
+    backend.state.shootStyleMissingFileIds = ['img-0002']
+    resetStore({
+      outfits: [],
+      styleReference: { styleId: 'realistic', imageId: 'img-0002', path: '/stale/path/img-0002.png' },
+    })
+    const runner = makeRunner()
+    await runner.start()
+    const result = await runner.startNewBatch()
+    expect(result).toEqual({ ok: false, message: '风格参考样片「img-0002」找不到了，请重新选用一张样片' })
+    expect(useShootStore.getState().batches).toHaveLength(0)
+    expect(backend.callsTo(Ipc.shootSave)).toHaveLength(0)
+    expect(postedBodies).toHaveLength(0)
+  })
+
   it('recovers persisted batches with reconcile on start and deletes batches through shoot:delete', async () => {
     const base = startBatch(baseRecipe({ outfits: [] }), { id: 'batch-restored' })
     const doneTemplate = startBatch(baseRecipe({ outfits: [] }), { id: 'batch-restored' }).tasks[0]!

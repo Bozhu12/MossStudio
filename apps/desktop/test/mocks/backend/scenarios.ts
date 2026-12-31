@@ -155,6 +155,8 @@ export interface MockBackendState {
   shootThumbFailIds?: string[]
   /** Local style sample lists by preset id (shoot:styles-* channels), persisted like manifest.json. */
   shootStyles: Record<string, ShootStyleSample[]>
+  /** Style sample image ids whose file was removed from disk (`shoot:styles-image` reports E_NOT_FOUND). */
+  shootStyleMissingFileIds?: string[]
   /** Answers ai:complete gives, in order (storyboard, memory); empty = the request fails. */
   aiCompletions: string[]
   /** What 选择图片 (dialog:pick-images) returns. */

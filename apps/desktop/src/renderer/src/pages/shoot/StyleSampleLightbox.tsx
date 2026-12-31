@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, ExternalLink, Image as ImageIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Ipc } from '@shared/channels'
+import type { ShootStyleReference } from '@shared/shoot'
 import { call } from '../../lib/api'
 import { Button, IconButton, Modal, Pill } from '../../components/ui'
 import { useShootStore } from './shootStore'
@@ -18,18 +19,23 @@ export function StyleSampleLightbox({
   styleId,
   items,
   initialIndex,
+  styleReference,
   onClose,
   onSelectStyle,
+  onUseSample,
 }: {
   open: boolean
   presetLabel: string
   styleId: string
   items: StyleSampleView[]
   initialIndex: number
+  styleReference?: ShootStyleReference
   onClose: () => void
   onSelectStyle: () => void
+  onUseSample: (sample: StyleSampleView) => Promise<void> | void
 }): React.JSX.Element {
   const [index, setIndex] = useState(initialIndex)
+  const [using, setUsing] = useState(false)
   const thumbUrls = useShootStore((state) => state.thumbUrls)
   const requestThumbs = useShootStore((state) => state.requestThumbs)
 
@@ -96,18 +102,40 @@ export function StyleSampleLightbox({
 
   const current = items[index]
   const src = current ? styleSampleThumbSrc(current, thumbUrls) : undefined
+  const isSelected = Boolean(current && styleReference?.styleId === styleId && styleReference.imageId === current.id)
+
+  async function chooseSample(): Promise<void> {
+    if (!current || current.remote || using) return
+    setUsing(true)
+    try {
+      await onUseSample(current)
+    } finally {
+      setUsing(false)
+    }
+  }
 
   return (
     <Modal
       open={open}
       onClose={onClose}
       title={`${presetLabel} · 画风样片`}
-      description="用键盘 ← / → 或下方按钮切换样片，Esc 关闭。"
+      description="用键盘 ← / → 或下方按钮切换样片；「选用这张样片」会把本机样片作为风格参考图送进引擎，Esc 关闭。"
       width="max-w-4xl"
       footer={
         <>
           <Button tone="ghost" size="md" onClick={onClose}>
             关闭
+          </Button>
+          <Button
+            tone={isSelected ? 'secondary' : 'primary'}
+            size="md"
+            data-style-lightbox-use={current?.id ?? ''}
+            aria-pressed={isSelected}
+            disabled={!current || Boolean(current.remote) || using}
+            title={current?.remote ? '远端样片只作展示，请选用本机样片作为风格参考图' : undefined}
+            onClick={() => void chooseSample()}
+          >
+            {using ? '正在选用…' : isSelected ? '已选用这张样片' : '选用这张样片'}
           </Button>
           <Button tone="secondary" size="md" onClick={onSelectStyle}>
             选用「{presetLabel}」画风
@@ -181,6 +209,7 @@ export function StyleSampleLightbox({
             <Pill tone={current.source === 'remote' ? 'neutral' : 'accent'}>
               {current.source === 'generated' ? '本机生成' : current.source === 'uploaded' ? '本地上传' : '远端图库'}
             </Pill>
+            {isSelected ? <Pill tone="accent-strong">已选用为风格参考</Pill> : null}
             <span>作者：{current.author || '未标注'}</span>
             <span>许可：{current.license || '未标注'}</span>
             {current.licenseUrl ? (

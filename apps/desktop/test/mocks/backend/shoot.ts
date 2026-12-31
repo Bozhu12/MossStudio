@@ -168,6 +168,8 @@ export interface ShootMockState {
   shootThumbFailIds?: string[]
   /** Local style sample lists by preset id (shoot:styles-*). */
   shootStyles: Record<string, ShootStyleSample[]>
+  /** Local style sample image ids whose file was removed from disk (`shoot:styles-image` reports E_NOT_FOUND). */
+  shootStyleMissingFileIds?: string[]
   /** Files returned by the mock image picker when upload omits `paths`. */
   pickedImages: string[]
   /** Local CC0 offline pack state (shoot:mirror-*); omitted = derived from settings as idle. */
@@ -325,6 +327,7 @@ handlers.set(Ipc.shootStylesImage, (payload, { state }) => {
   const { styleId, imageId } = p<{ styleId: string; imageId: string }>(payload)
   const sample = (state.shootStyles[styleId] ?? []).find((item) => item.id === imageId)
   if (!sample || !sample.path || !sample.url) throw new ShootMockError('E_NOT_FOUND', '样片不存在或已删除')
+  if (state.shootStyleMissingFileIds?.includes(imageId)) throw new ShootMockError('E_NOT_FOUND', '样片文件已不在本机上')
   return { path: sample.path, url: sample.url, width: 800, height: 1000 }
 })
 

@@ -93,6 +93,54 @@ describe('compileShootPrompt reference allocation (design 3.6)', () => {
     expect(compiled.visionReferences.paths[0]).toBe('/project/assets/p1.png')
   })
 
+  it('leaves prompt, slots and strength unchanged when no style sample is selected', () => {
+    const compiled = compileShootPrompt(combo(), { features: features() })
+    expect(compiled.visionReferences.paths).toEqual(['/project/assets/p1.png', '/project/assets/o1.png', '/project/assets/pose1.png'])
+    expect(compiled.visionReferences.weight).toBeUndefined()
+    expect(compiled.visionBudget.map((item) => item.role)).toEqual(['portrait', 'outfit', 'pose'])
+    expect(compiled.prompt.split('\n')[3]).toBe('风格：写实摄影，自然光影')
+  })
+
+  it('adds the chosen style sample as the 4th vision slot without changing portrait/outfit/pose slots', () => {
+    const stylePath = '/data/shoot/styles/realistic/images/img-0002.png'
+    const styleReference = { styleId: 'realistic', imageId: 'img-0002', path: stylePath, file: 'images/img-0002.png' }
+    const compiled = compileShootPrompt(combo({ styleReference }), { features: features() })
+    expect(compiled.visionReferences.paths).toEqual([
+      '/project/assets/p1.png',
+      '/project/assets/o1.png',
+      '/project/assets/pose1.png',
+      stylePath,
+    ])
+    expect(compiled.visionBudget).toEqual([
+      { role: 'portrait', path: '/project/assets/p1.png', maxPixels: PORTRAIT_MAX_PIXELS },
+      { role: 'outfit', path: '/project/assets/o1.png', maxPixels: REFERENCE_MAX_PIXELS },
+      { role: 'pose', path: '/project/assets/pose1.png', maxPixels: REFERENCE_MAX_PIXELS },
+      { role: 'style', path: stylePath, maxPixels: REFERENCE_MAX_PIXELS },
+    ])
+    expect(compiled.prompt.split('\n')[3]).toContain('画风、色彩与笔触参考所选风格样片')
+    expect(compiled.visionReferences.weight).toBeUndefined()
+    expect(compiled.references).toBeUndefined()
+
+    // A sample belonging to another preset never rides with this combo.
+    const mismatched = compileShootPrompt(combo({ styleReference: { ...styleReference, styleId: 'anime' } }))
+    expect(mismatched.visionReferences.paths).toHaveLength(3)
+  })
+
+  it('keeps the style sample in the vision pool beside the portrait when an edit adapter drives references', () => {
+    const stylePath = '/data/shoot/styles/realistic/images/img-0002.png'
+    const styleReference = { styleId: 'realistic', imageId: 'img-0002', path: stylePath }
+    const compiled = compileShootPrompt(combo({ styleReference }), { editAdapter: { id: 'edit-lora' } })
+    expect(compiled.visionReferences.paths).toEqual(['/project/assets/p1.png', stylePath])
+    expect(compiled.references).toEqual({ paths: ['/project/assets/o1.png', '/project/assets/pose1.png'], maxEdge: 1024 })
+  })
+
+  it('drops the style sample with the other vision references when the engine lacks visionReferences support', () => {
+    const styleReference = { styleId: 'realistic', imageId: 'img-0002', path: '/data/shoot/styles/realistic/images/img-0002.png' }
+    const compiled = compileShootPrompt(combo({ styleReference }), { features: features({ visionReferences: false }) })
+    expect(compiled.visionReferences.paths).toEqual([])
+    expect(compiled.notes.join('')).toContain('人物参考图')
+  })
+
   it('with an edit adapter puts portrait in visionReferences and outfit/pose in references, adding the adapter', () => {
     const compiled = compileShootPrompt(combo({ style: { ...combo().style, lora: { id: 'style-lora', strength: 0.6 } } }), {
       editAdapter: { id: 'edit-lora', strength: 0.9 },

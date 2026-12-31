@@ -89,7 +89,70 @@ describe('style sample view helpers', () => {
   })
 })
 
+function resetRecipe(): void {
+  useShootStore.setState({
+    recipe: {
+      projectId: 'project-shoot',
+      portraits: [],
+      outfits: [],
+      poses: [],
+      styleIds: ['anime'],
+      copies: 1,
+      draft: true,
+      size: { width: 832, height: 832 },
+      portraitStrength: 1,
+      extraPrompt: '',
+    },
+  })
+}
+
 describe('shootStore style sample actions', () => {
+  it('selects a local sample as the style reference using the runtime path resolved by main', async () => {
+    resetRecipe()
+    backend.state.shootStyles.realistic = [localSample('img-0002')]
+    await useShootStore.getState().loadStyleSamples('realistic')
+    const result = await useShootStore.getState().selectStyleSample('realistic', 'img-0002')
+    expect(result).toEqual({ ok: true })
+    const recipe = useShootStore.getState().recipe
+    expect(recipe.styleIds).toContain('realistic')
+    expect(recipe.styleReference).toEqual({
+      styleId: 'realistic',
+      imageId: 'img-0002',
+      path: '/data/shoot/styles/realistic/images/img-0002.png',
+      file: 'images/img-0002.png',
+      author: 'engine',
+      license: 'CC0-1.0',
+    })
+    expect(backend.callsTo('shoot:styles-image')).toEqual([{ styleId: 'realistic', imageId: 'img-0002' }])
+  })
+
+  it('returns a readable error and keeps the recipe unchanged when the sample file is missing', async () => {
+    resetRecipe()
+    backend.state.shootStyles.realistic = [localSample('img-0002')]
+    await useShootStore.getState().loadStyleSamples('realistic')
+    backend.state.shootStyleMissingFileIds = ['img-0002']
+    const before = useShootStore.getState().recipe
+    const result = await useShootStore.getState().selectStyleSample('realistic', 'img-0002')
+    expect(result).toEqual({ ok: false, message: '样片文件已不在本机上' })
+    expect(useShootStore.getState().recipe).toBe(before)
+    expect(useShootStore.getState().recipe.styleReference).toBeUndefined()
+  })
+
+  it('clears the style reference when its style is deselected or removed explicitly', async () => {
+    resetRecipe()
+    backend.state.shootStyles.realistic = [localSample('img-0002')]
+    await useShootStore.getState().loadStyleSamples('realistic')
+    await useShootStore.getState().selectStyleSample('realistic', 'img-0002')
+    expect(useShootStore.getState().recipe.styleReference?.imageId).toBe('img-0002')
+
+    useShootStore.getState().toggleStyle('realistic')
+    expect(useShootStore.getState().recipe.styleReference).toBeUndefined()
+
+    await useShootStore.getState().selectStyleSample('realistic', 'img-0002')
+    useShootStore.getState().clearStyleReference()
+    expect(useShootStore.getState().recipe.styleReference).toBeUndefined()
+  })
+
   it('loads once, uploads (immediately visible), sets cover, reorders and deletes', async () => {
     backend.state.shootStyles.realistic = [localSample('img-0001'), localSample('img-0002')]
     const store = useShootStore.getState()
