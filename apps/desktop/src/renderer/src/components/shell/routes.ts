@@ -1,4 +1,4 @@
-import { BookOpen, Box, GraduationCap, LayoutGrid, PencilLine, type LucideIcon } from 'lucide-react'
+import { BookOpen, Box, GraduationCap, Images, LayoutGrid, PencilLine, type LucideIcon } from 'lucide-react'
 import type { Settings } from '@shared/types'
 
 export interface AppRoute {
@@ -7,7 +7,7 @@ export interface AppRoute {
   description: string
   icon: LucideIcon
   /** Only shown when this optional feature is turned on. */
-  feature?: keyof Pick<Settings, 'trainingEnabled'>
+  feature?: keyof Pick<Settings, 'trainingEnabled' | 'shootEnabled'>
 }
 
 /** Primary destinations, in the order people use them. */
@@ -17,6 +17,7 @@ export const PRIMARY_ROUTES: AppRoute[] = [
   { to: '/library', label: '作品', description: '浏览和复用生成过的图片', icon: LayoutGrid },
   { to: '/models', label: '模型', description: '下载和管理模型', icon: Box },
   { to: '/training', label: '训练', description: '训练自己的 LoRA', icon: GraduationCap, feature: 'trainingEnabled' },
+  { to: '/shoot', label: '出片', description: '人像、服装、姿势和风格组合批量出图', icon: Images, feature: 'shootEnabled' },
 ]
 
 /** Old routes from before the restructure, and where they live now. */

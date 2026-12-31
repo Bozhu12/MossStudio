@@ -89,6 +89,7 @@ export function capabilityFlags(settings: Settings, source?: CapabilityCallSourc
     externalImageEditEnabled: imageEditCallerOn && settings.externalImageEditEnabled === true,
     gbcEnabled: settings.gbcEnabled === true,
     trainingEnabled: settings.trainingEnabled === true,
+    shootEnabled: settings.shootEnabled === true,
     remoteHostsEnabled: settings.remoteHostsEnabled === true,
     workerHostsEnabled: workerHostsOn(settings),
     agentProblemReportEnabled: settings.agentProblemReportEnabled === true,

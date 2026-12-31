@@ -2,7 +2,16 @@ import { describe, expect, it } from 'vitest'
 import { FEATURES, featureEnabled, featureVisibility } from '@renderer/lib/features'
 import { settingsFixture } from '@test/mocks/backend/fixtures'
 
-const ALL_OFF = { remoteHosts: false, workerHosts: false, training: false, gbc: false, lan: false, externalAgents: false, toolHub: false }
+const ALL_OFF = {
+  remoteHosts: false,
+  workerHosts: false,
+  training: false,
+  shoot: false,
+  gbc: false,
+  lan: false,
+  externalAgents: false,
+  toolHub: false,
+}
 
 describe('optional features', () => {
   it('lists each optional feature with an explanation', () => {
@@ -10,6 +19,7 @@ describe('optional features', () => {
       'remoteHostsEnabled',
       'workerHostsEnabled',
       'trainingEnabled',
+      'shootEnabled',
       'gbcEnabled',
       'lanWebEnabled',
       'externalAgentsEnabled',
@@ -28,6 +38,8 @@ describe('optional features', () => {
     const settings = settingsFixture({ remoteHostsEnabled: true, trainingEnabled: false, lanWebEnabled: true })
     expect(featureVisibility(settings)).toEqual({ ...ALL_OFF, remoteHosts: true, lan: true })
     expect(featureVisibility(settingsFixture({ externalAgentsEnabled: true }))).toEqual({ ...ALL_OFF, externalAgents: true })
+    expect(featureVisibility(settingsFixture({ shootEnabled: true }))).toEqual({ ...ALL_OFF, shoot: true })
+    expect(featureEnabled(settingsFixture(), 'shootEnabled')).toBe(false)
   })
 
   it('keeps Worker hosts off while 远程主机 is off, even with their own switch on', () => {

@@ -58,6 +58,7 @@ The Rail (`components/shell/Rail.tsx`) lists `PRIMARY_ROUTES` from `components/s
 | `/library` | 作品, `pages/Library.tsx` | Always |
 | `/models` | 模型, `pages/Models.tsx` | Always |
 | `/training`, `/training/<id>` | 训练, `pages/Training.tsx` → `pages/training/TrainingPage.tsx`: the list, or one training ([training.md](/docs/reference/training.md)) | When `Settings.trainingEnabled` |
+| `/shoot` | 出片: placeholder in `App.tsx` (`ShootPlaceholderPage`) until the 快速出片 page lands ([ADR-0019](/docs/decisions/0019-shoot-page-and-flat-batches.md)) | When `Settings.shootEnabled` (off by default) |
 | `/settings/<section>` | 设置, `pages/Settings.tsx` | From the Rail's bottom button |
 | `/setup` | 准备开始创作, `pages/Setup.tsx`, full page without the Rail | While `Settings.onboardingState` is `pending` the app redirects here. 开始下载 installs the engine plan and the recommended model as one preparation (`lib/preparation.ts`); the Studio's 生成 button shows the same progress while it runs (`lib/usePreparation.ts`) |
 
