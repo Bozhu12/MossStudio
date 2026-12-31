@@ -495,7 +495,12 @@ export function registerGalleryProtocol(): void {
       const styleSample = isInside(styleSamples, file) && pictureExt
       const mirroredPicture = isInside(shootMirror, file) && pictureExt
       const listed =
-        roots.some((root) => isInside(root, file)) || file === settings.homeBackground || cachedThumb || styleSample || mirroredPicture
+        roots.some((root) => isInside(root, file)) ||
+        isInside(paths.accountGuideDir(), file) ||
+        file === settings.homeBackground ||
+        cachedThumb ||
+        styleSample ||
+        mirroredPicture
       const target = listed ? file : await studioPicturePath(file)
       if (!target) return new Response('Forbidden', { status: 403 })
       const ext = extname(target).toLowerCase()

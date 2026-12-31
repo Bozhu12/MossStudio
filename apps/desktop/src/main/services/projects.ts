@@ -141,3 +141,40 @@ export function deleteProject(id: string): void {
   if (!existsSync(projectDir(id))) return
   rmSync(projectDir(id), { recursive: true, force: true })
 }
+
+/**
+ * The one project that belongs to an account: created with a ready-to-use
+ * layout canvas the first time, then reused on every later login.
+ */
+export function createUserProject(id: string, name: string): { project: ProjectDocument; created: boolean } {
+  const existing = readProject(id)
+  if (existing) return { project: existing, created: false }
+  const now = new Date().toISOString()
+  const canvas: ProjectCanvas = {
+    id: 'layout-1',
+    kind: 'layout',
+    title: '画面 1',
+    x: 0,
+    y: 0,
+    width: 1024,
+    height: 1024,
+    summary: { caption: '', meta: [], canvas: 'single' },
+    layers: [],
+    prompt: '',
+    negative: '',
+    seed: 0,
+    steps: 20,
+    cfg: 3,
+  }
+  const project: ProjectDocument = {
+    schemaVersion: SCHEMA_VERSION,
+    id,
+    name: name.trim() || '我的项目',
+    canvases: [canvas],
+    selectedCanvasId: canvas.id,
+    createdAt: now,
+    updatedAt: now,
+  }
+  writeProject(project)
+  return { project, created: true }
+}

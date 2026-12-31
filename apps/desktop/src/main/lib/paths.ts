@@ -65,6 +65,10 @@ export const paths = {
   root,
   engineRoot,
   settings: () => join(root(), 'settings.json'),
+  /** Local account state (SQLite database, guide images); never synced to the repo. */
+  account: () => join(root(), 'account'),
+  accountDb: () => join(root(), 'account', 'account.db'),
+  accountGuideDir: () => join(root(), 'account', 'guide'),
   /** Language-model API keys by provider id, encrypted (services/aiCredentials.ts). */
   aiCredentials: () => join(root(), 'ai-credentials.json'),
   imageEditCredentials: () => join(root(), 'image-edit-credentials.json'),
