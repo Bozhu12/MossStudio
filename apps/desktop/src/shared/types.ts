@@ -361,6 +361,12 @@ export interface ShootAssetIndexItem {
   attribution: boolean
   attributionNote: string
   createdAt: string
+  /**
+   * Optional secondary-category facets derived from the source catalog's own
+   * fields (dimension id -> values), e.g. `{ hairLength: ['短发'] }`. Entries
+   * from the bundled curated index may omit this.
+   */
+  facets?: Record<string, string[]>
 }
 
 /** What `shoot:asset-index` answers: the index plus whether it is the last cached copy after a failed refresh. */
@@ -372,6 +378,11 @@ export interface ShootAssetIndexResponse {
   fetchedAt: string
   /** Last refresh error, present when `stale` is true. */
   error?: string
+  /**
+   * Offline fallback kind: `cache` = last cached full catalog, `bundled` = the
+   * bundled 26-item curated index only (origin and full cache both unavailable).
+   */
+  fallback?: 'cache' | 'bundled'
 }
 
 /** What `shoot:asset-fetch` answers: a cached thumbnail or a picture imported into the project's assets. */

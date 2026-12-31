@@ -62,7 +62,7 @@ import { deleteCombination, listCombinations, saveCombination } from './services
 import { forgetBundle, modelImportState, relocateBundle, resumeModelImport, startModelImport } from './services/modelImport'
 import { deleteSeries, getSeries, listSeries, saveSeries, writeChapterPages } from './services/manga'
 import { deleteShootBatch, listShootBatches, saveShootBatch } from './services/shoot'
-import { fetchShootAsset, fetchShootAssetIndex } from './services/shootAssets'
+import { fetchShootAsset, fetchShootAssetCatalog } from './services/shootAssets'
 import {
   deleteStyleSample,
   getStyleSampleImage,
@@ -1035,7 +1035,7 @@ export function registerIpc(): void {
     return true
   })
 
-  handle(Ipc.shootAssetIndex, null, () => fetchShootAssetIndex())
+  handle(Ipc.shootAssetIndex, schemas.shootAssetIndex, (input) => fetchShootAssetCatalog({ force: input.force === true }))
 
   handle(Ipc.shootAssetFetch, schemas.shootAssetFetch, (input) => fetchShootAsset(input))
 

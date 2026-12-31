@@ -3,8 +3,16 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
-import { SHOOT_INDEX_JSDELIVR_URL, SHOOT_INDEX_URL, SHOOT_INDEX_URL_ENV } from '@shared/shootIndex'
+import {
+  SHOOT_CATALOG_FILES,
+  SHOOT_CATALOG_ORIGIN,
+  SHOOT_INDEX_JSDELIVR_URL,
+  SHOOT_INDEX_URL,
+  SHOOT_INDEX_URL_ENV,
+} from '@shared/shootIndex'
 import type { Settings, ShootAssetFetchResult, ShootAssetIndex, ShootAssetIndexResponse } from '@shared/types'
+import bundledIndexJson from '../../../resources/shoot-index.json'
+import { buildShootCatalogIndex, mergeShootIndices } from './shootCatalog'
 import { renameWithRetry } from '../lib/atomicWrite'
 import { codedError, errorCode } from '../lib/codedError'
 import { paths } from '../lib/paths'
@@ -27,6 +35,10 @@ import { MAX_IMPORT_BYTES, importImageBytes } from './studioAssets'
 export const SHOOT_INDEX_TIMEOUT_MS = 15_000
 export const SHOOT_ASSET_TIMEOUT_MS = 30_000
 export const SHOOT_INDEX_MAX_AGE_MS = 6 * 60 * 60 * 1000
+export const SHOOT_CATALOG_TIMEOUT_MS = 15_000
+export const SHOOT_CATALOG_MAX_AGE_MS = 6 * 60 * 60 * 1000
+/** Keep an offline fallback answer briefly so each thumbnail fetch does not retry the origin. */
+const SHOOT_CATALOG_FALLBACK_TTL_MS = 60_000
 const USER_AGENT = 'MossStudio'
 const DEFAULT_CACHE_MB = 256
 
@@ -74,6 +86,7 @@ const itemSchema = z.object({
   attribution: z.boolean(),
   attributionNote: z.string(),
   createdAt: z.string().regex(DATE_PATTERN),
+  facets: z.record(z.string(), z.array(z.string().min(1))).optional(),
 })
 
 const indexSchema = z.object({
@@ -97,6 +110,8 @@ export interface ShootAssetOptions {
   timeoutMs?: number
   /** Override the index request timeout in milliseconds (tests). */
   indexTimeoutMs?: number
+  /** Override the full-catalog metadata request timeout in milliseconds (tests). */
+  catalogTimeoutMs?: number
   /** Clock in milliseconds since epoch (tests). */
   now?: () => number
   /** Refresh the index even when the cached copy is still fresh (tests/manual refresh). */
@@ -280,6 +295,177 @@ export async function fetchShootAssetIndex(options: ShootAssetOptions = {}): Pro
   throw codedError('E_SHOOT_INDEX', '素材列表加载失败，请检查网络后重试')
 }
 
+interface ShootCatalogCache {
+  fetchedAt: string
+  index: ShootAssetIndex
+}
+
+let bundledIndexMemo: ShootAssetIndex | null = null
+let catalogMemo: { file: string; expiresAt: number; response: ShootAssetIndexResponse } | null = null
+
+/** The 26-entry curated index shipped with the app, used as the last offline fallback. */
+export function bundledShootIndex(): ShootAssetIndex {
+  if (!bundledIndexMemo) bundledIndexMemo = parseShootIndex(bundledIndexJson)
+  return bundledIndexMemo
+}
+
+function readCatalogCache(): ShootCatalogCache | null {
+  try {
+    const raw = JSON.parse(readFileSync(paths.shootCatalogCache(), 'utf8')) as Partial<ShootCatalogCache>
+    if (!raw || typeof raw.fetchedAt !== 'string' || !Number.isFinite(Date.parse(raw.fetchedAt))) return null
+    const index = parseShootIndex(raw.index)
+    return { fetchedAt: raw.fetchedAt, index }
+  } catch {
+    return null
+  }
+}
+
+function writeCatalogCache(cache: ShootCatalogCache): void {
+  const file = paths.shootCatalogCache()
+  mkdirSync(dirname(file), { recursive: true })
+  const temporary = `${file}.${randomUUID()}.tmp`
+  writeFileSync(temporary, JSON.stringify(cache), 'utf8')
+  renameSync(temporary, file)
+}
+
+async function requestCatalogArray(path: string, timeoutMs: number): Promise<unknown[]> {
+  const file = path.split('/').at(-1) ?? path
+  const url = `${SHOOT_CATALOG_ORIGIN}${path}`
+  return requestWithTimeout(
+    url,
+    { headers: { 'user-agent': USER_AGENT }, redirect: 'follow' },
+    timeoutMs,
+    '素材目录加载超时，请检查网络后重试',
+    async (response) => {
+      if (!response.ok) {
+        await response.body?.cancel()
+        throw new Error(`${file}: HTTP ${response.status}`)
+      }
+      const data = (await response.json()) as unknown
+      if (!Array.isArray(data)) throw new Error(`${file}: 数据格式无效`)
+      return data
+    },
+  )
+}
+
+/**
+ * Returns the full runtime catalog mapped from the reference site's public
+ * metadata JSON files. A successful copy is cached for six hours in
+ * `<data root>/cache/shoot-catalog.json`; when the origin cannot be reached,
+ * the last cached copy (if any) and the bundled 26-entry index are served with
+ * `stale: true`, the reason and `fallback: 'cache' | 'bundled'`.
+ */
+export async function fetchShootAssetCatalog(options: ShootAssetOptions = {}): Promise<ShootAssetIndexResponse> {
+  const settings = options.settings ?? getSettings()
+  const timeoutMs = options.catalogTimeoutMs ?? options.indexTimeoutMs ?? options.timeoutMs ?? SHOOT_CATALOG_TIMEOUT_MS
+  const now = options.now?.() ?? Date.now()
+  const cacheFile = paths.shootCatalogCache()
+  if (!options.force && catalogMemo && catalogMemo.file === cacheFile && catalogMemo.expiresAt > now) {
+    return catalogMemo.response
+  }
+  if (!options.force) {
+    const cache = readCatalogCache()
+    if (cache && now - Date.parse(cache.fetchedAt) < SHOOT_CATALOG_MAX_AGE_MS) {
+      const response: ShootAssetIndexResponse = {
+        index: mergeShootIndices(bundledShootIndex(), cache.index),
+        stale: false,
+        fetchedAt: cache.fetchedAt,
+      }
+      catalogMemo = {
+        file: cacheFile,
+        expiresAt: now + Math.max(1, SHOOT_CATALOG_MAX_AGE_MS - (now - Date.parse(cache.fetchedAt))),
+        response,
+      }
+      return response
+    }
+  }
+  try {
+    const [portraits, poses, outfitsGia, outfitsGiaAnime, outfitsShisei, outfitsChara] = await Promise.all([
+      requestCatalogArray(SHOOT_CATALOG_FILES.portraits, timeoutMs),
+      requestCatalogArray(SHOOT_CATALOG_FILES.poses, timeoutMs),
+      requestCatalogArray(SHOOT_CATALOG_FILES.outfitsGia, timeoutMs),
+      requestCatalogArray(SHOOT_CATALOG_FILES.outfitsGiaAnime, timeoutMs),
+      requestCatalogArray(SHOOT_CATALOG_FILES.outfitsShisei, timeoutMs),
+      requestCatalogArray(SHOOT_CATALOG_FILES.outfitsChara, timeoutMs),
+    ])
+    const built = buildShootCatalogIndex(
+      {
+        portraits,
+        poses,
+        outfits: { gia: outfitsGia, giaAnime: outfitsGiaAnime, shisei: outfitsShisei, charadb: outfitsChara },
+      },
+      { nowMs: now, baseUrl: SHOOT_CATALOG_ORIGIN },
+    )
+    const index = parseShootIndex(built)
+    const fetchedAt = new Date(now).toISOString()
+    try {
+      writeCatalogCache({ fetchedAt, index })
+    } catch {
+      // caching is best effort
+    }
+    const response: ShootAssetIndexResponse = {
+      index: mergeShootIndices(bundledShootIndex(), index),
+      stale: false,
+      fetchedAt,
+    }
+    catalogMemo = { file: cacheFile, expiresAt: now + SHOOT_CATALOG_MAX_AGE_MS, response }
+    return response
+  } catch (error) {
+    const reason =
+      isTimeout(error) || errorCode(error) === 'E_SHOOT_TIMEOUT'
+        ? '素材目录加载超时，请检查网络后重试'
+        : `素材目录加载失败（${errorText(error)}）`
+    const cache = readCatalogCache()
+    if (cache) {
+      const response: ShootAssetIndexResponse = {
+        index: mergeShootIndices(bundledShootIndex(), cache.index),
+        stale: true,
+        fetchedAt: cache.fetchedAt,
+        error: reason,
+        fallback: 'cache',
+      }
+      catalogMemo = { file: cacheFile, expiresAt: now + SHOOT_CATALOG_FALLBACK_TTL_MS, response }
+      return response
+    }
+    let curated: ShootAssetIndex | null = null
+    try {
+      const reply = await fetchShootAssetIndex({ ...options, settings, now: () => now })
+      curated = reply.index
+    } catch {
+      curated = null
+    }
+    const index = curated ? mergeShootIndices(curated, bundledShootIndex()) : bundledShootIndex()
+    const response: ShootAssetIndexResponse = {
+      index,
+      stale: true,
+      fetchedAt: new Date(now).toISOString(),
+      error: reason,
+      fallback: 'bundled',
+    }
+    catalogMemo = { file: cacheFile, expiresAt: now + SHOOT_CATALOG_FALLBACK_TTL_MS, response }
+    return response
+  }
+}
+
+/**
+ * Index used to resolve one picture fetch. It never blocks on the origin
+ * metadata request: the drawer already loaded the catalog (memo/cache), and a
+ * cold lookup falls back to the curated/bundled index just like offline mode.
+ */
+async function shootAssetLookupIndex(options: ShootAssetOptions, now: number): Promise<ShootAssetIndex> {
+  const settings = options.settings ?? getSettings()
+  const cacheFile = paths.shootCatalogCache()
+  if (catalogMemo && catalogMemo.file === cacheFile && catalogMemo.expiresAt > now) return catalogMemo.response.index
+  const cache = readCatalogCache()
+  if (cache) return mergeShootIndices(bundledShootIndex(), cache.index)
+  try {
+    const reply = await fetchShootAssetIndex({ ...options, settings, now: () => now })
+    return mergeShootIndices(reply.index, bundledShootIndex())
+  } catch {
+    return bundledShootIndex()
+  }
+}
+
 function cacheLimitBytes(settings: Settings): number {
   const mb = Number(settings.shootAssetCacheMb)
   const value = Number.isFinite(mb) && mb > 0 ? mb : DEFAULT_CACHE_MB
@@ -440,7 +626,7 @@ export async function fetchShootAsset(input: ShootAssetFetchInput, options: Shoo
   if (!ID_PATTERN.test(input.sourceId) || !ID_PATTERN.test(input.assetId)) throw codedError('E_INPUT', '素材标识无效')
   const settings = options.settings ?? getSettings()
   const now = options.now?.() ?? Date.now()
-  const { index } = await fetchShootAssetIndex({ ...options, now: () => now })
+  const index = await shootAssetLookupIndex({ ...options, settings }, now)
   const item = index.items.find((entry) => entry.sourceId === input.sourceId && entry.id === input.assetId)
   if (!item) throw codedError('E_NOT_FOUND', '素材不存在或已下架')
   const url = kind === 'thumb' ? item.thumb : item.full
