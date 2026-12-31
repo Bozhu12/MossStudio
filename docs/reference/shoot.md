@@ -1,6 +1,6 @@
 ---
 status: current
-last-verified: 2026-12-31 (feat/shoot-offline-pack)
+last-verified: 2026-12-31 (da341cd)
 code: apps/desktop/src/renderer/src/pages/shoot/, apps/desktop/src/renderer/src/pages/Shoot.tsx, apps/desktop/src/shared/shoot/, apps/desktop/src/shared/shootIndex.ts, apps/desktop/src/main/services/shoot.ts, apps/desktop/src/main/services/shootAssets.ts, apps/desktop/src/main/services/shootCatalog.ts, apps/desktop/src/main/services/shootMirror.ts, apps/desktop/src/main/services/shootStyles.ts
 ---
 
