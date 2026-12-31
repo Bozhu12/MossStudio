@@ -206,12 +206,14 @@ export const Ipc = {
   trainingChooseStep: 'training:choose-step',
   /** `{ id }`: shows the saved LoRA (or the run folder) in the file manager. */
   trainingReveal: 'training:reveal',
-  /** 邮箱验证码登录与管理员后台 (shared/account.ts). */
+  /** Email-code login and the admin backend (shared/account.ts). */
   authStatus: 'account:status',
   authStart: 'account:start',
   authVerify: 'account:verify',
   authLogout: 'account:logout',
-  /** 本机主人免登录进入应用（仅本机 owner 可用）。 */
+  /** Read-only guide content for the public login screen: → AdminGuideRecord | null. */
+  authGuide: 'account:guide',
+  /** Local-owner login without email verification (owner machines only). */
   authUseLocal: 'account:use-local',
   adminUsers: 'admin:users',
   adminConfig: 'admin:config',

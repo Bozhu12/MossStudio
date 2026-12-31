@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useApp } from '../../store'
 import { LoadingRow, PageHeader, cn } from '../../components/ui'
 import { AboutSection } from './AboutSection'
+import { AccountSection } from './AccountSection'
 import { DevicesSection } from './DevicesSection'
 import { FeaturesSection } from './FeaturesSection'
 import { GeneralSection } from './GeneralSection'
@@ -15,6 +16,7 @@ import { isCanonicalSectionPath, sectionFromPath, sectionLabel, sectionPath, vis
 
 const SECTION_COMPONENTS: Record<SettingsSectionId, () => React.JSX.Element> = {
   general: GeneralSection,
+  account: AccountSection,
   devices: DevicesSection,
   storage: StorageSection,
   network: NetworkSection,

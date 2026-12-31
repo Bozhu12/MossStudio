@@ -849,6 +849,7 @@ export function registerIpc(): void {
   handle(Ipc.authStart, accountSchemas.authStart, (input) => accountService.startLogin(input))
   handle(Ipc.authVerify, accountSchemas.authVerify, (input) => accountService.verifyLogin(input))
   handle(Ipc.authLogout, null, () => accountService.logout())
+  handle(Ipc.authGuide, null, () => accountService.latestGuide())
   handle(Ipc.authUseLocal, null, () => accountService.useLocalOwner())
   handle(Ipc.adminUsers, null, () => accountService.adminListUsers())
   handle(Ipc.adminConfig, null, () => accountService.adminGetConfig())

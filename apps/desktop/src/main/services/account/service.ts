@@ -193,6 +193,17 @@ export class AccountService {
     })
   }
 
+  /** Latest enabled guide record for the public login screen. */
+  async latestGuide(): Promise<AdminGuideRecord | null> {
+    return this.withDb((db) => {
+      const latest = db
+        .listGuide()
+        .filter((record) => record.enabled)
+        .at(-1)
+      return latest ? toAdminGuideRecord(latest) : null
+    })
+  }
+
   async startLogin(input: { email: string }): Promise<AuthStartResult> {
     const email = normalizeEmail(input.email)
     if (!isValidEmail(email)) throw codedError('E_ACCOUNT_INPUT', '请输入有效的邮箱地址')
