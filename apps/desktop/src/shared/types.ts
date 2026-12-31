@@ -387,6 +387,61 @@ export interface ShootAssetFetchResult {
   cached: boolean
 }
 
+export type ShootStyleSampleSource = 'generated' | 'uploaded' | 'remote'
+
+/** One entry of `<data root>/shoot/styles/<styleId>/manifest.json` (shared with the local sample generator). */
+export interface ShootStyleManifestImage {
+  id: string
+  /** Relative path inside the style folder, e.g. `images/img-0001.png`. */
+  file: string
+  source: ShootStyleSampleSource
+  author?: string
+  license?: string
+  attributionNote?: string
+  createdAt?: string
+}
+
+/** On-disk `manifest.json` shape; `images[0]` is the cover shown on the style card. */
+export interface ShootStyleManifest {
+  styleId: string
+  updatedAt: string
+  images: ShootStyleManifestImage[]
+}
+
+/** One sample image as served over IPC: local samples carry `path`/`url`, remote ones carry `sourceId`. */
+export interface ShootStyleSample {
+  id: string
+  file: string
+  source: ShootStyleSampleSource
+  author: string
+  license: string
+  attributionNote?: string
+  createdAt: string
+  /** Absolute local file path (local samples only). */
+  path?: string
+  /** `clover://local?path=...` URL (local samples only). */
+  url?: string
+  /** Remote index `sourceId` when `source` is `'remote'`; loads via `shoot:asset-fetch` thumb cache. */
+  sourceId?: string
+  licenseUrl?: string
+  sourceUrl?: string
+}
+
+/** What `shoot:styles-list` and the mutating style-sample channels answer. */
+export interface ShootStyleSampleList {
+  styleId: string
+  updatedAt: string
+  images: ShootStyleSample[]
+}
+
+/** What `shoot:styles-image` answers for one local sample. */
+export interface ShootStyleImageReply {
+  path: string
+  url: string
+  width?: number
+  height?: number
+}
+
 export type GpuSelection = 'auto' | { uuid: string }
 
 export interface GpuProfileOverride {

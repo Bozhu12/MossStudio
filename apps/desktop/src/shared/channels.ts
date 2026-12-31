@@ -119,6 +119,18 @@ export const Ipc = {
   shootAssetIndex: 'shoot:asset-index',
   /** `{ sourceId, assetId, projectId, kind?: 'thumb' | 'full' }` -> ShootAssetFetchResult ({ kind, path, url, width?, height?, cached }); kind defaults to 'thumb'. */
   shootAssetFetch: 'shoot:asset-fetch',
+  /** `{ styleId }` -> ShootStyleSampleList (local manifest entries only, resolved to local paths and clover:// URLs). */
+  shootStylesList: 'shoot:styles-list',
+  /** `{ styleId, imageId }` -> ShootStyleImageReply ({ path, url, width?, height? }) for one local sample image. */
+  shootStylesImage: 'shoot:styles-image',
+  /** `{ styleId, paths?: string[], replaceImageId?: string }` (empty paths opens the file picker) -> ShootStyleSampleList after importing. */
+  shootStylesUpload: 'shoot:styles-upload',
+  /** `{ styleId, imageId }` -> ShootStyleSampleList after deleting the sample file and its manifest entry. */
+  shootStylesDelete: 'shoot:styles-delete',
+  /** `{ styleId, imageId }` -> ShootStyleSampleList after moving the sample to index 0 (cover). */
+  shootStylesCover: 'shoot:styles-cover',
+  /** `{ styleId, imageId, direction: 'up' | 'down' }` -> ShootStyleSampleList after moving one position. */
+  shootStylesReorder: 'shoot:styles-reorder',
   /** `{ id }`: removes the series and its pictures. */
   mangaDelete: 'manga:delete',
   /** `{ title, chapterNumber, pages: Uint8Array[] }` → the folder written, or null when the folder dialog is canceled. */
