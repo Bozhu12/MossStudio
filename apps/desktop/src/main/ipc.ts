@@ -87,7 +87,9 @@ import {
   submitManualFeedback,
   syncFeedbackSettings,
 } from './services/feedback'
-import { clearLegacyGithubToken, getSettings, updateSettings } from './services/settings'
+import { getSettings, clearLegacyGithubToken, updateSettings } from './services/settings'
+import { accountSchemas } from '@shared/account'
+import { accountService } from './services/account/service'
 import { updaterApi } from './update'
 import { clearEngineAutoUpdateHold, recordManualEngineInstall, startEngineAutoUpdate } from './services/engineAutoUpdate'
 import { cancelMossInferDownload, getMossInferDownloadState, listMossInferReleases } from './services/mossInferDownload'
@@ -842,6 +844,18 @@ export function registerIpc(): void {
   })
 
   handle(Ipc.settingsGet, null, () => getSettings())
+
+  handle(Ipc.authStatus, null, () => accountService.status())
+  handle(Ipc.authStart, accountSchemas.authStart, (input) => accountService.startLogin(input))
+  handle(Ipc.authVerify, accountSchemas.authVerify, (input) => accountService.verifyLogin(input))
+  handle(Ipc.authLogout, null, () => accountService.logout())
+  handle(Ipc.authUseLocal, null, () => accountService.useLocalOwner())
+  handle(Ipc.adminUsers, null, () => accountService.adminListUsers())
+  handle(Ipc.adminConfig, null, () => accountService.adminGetConfig())
+  handle(Ipc.adminConfigSave, accountSchemas.adminConfigSave, (input) => accountService.adminSaveConfig(input))
+  handle(Ipc.adminGuide, null, () => accountService.adminListGuide())
+  handle(Ipc.adminGuideSave, accountSchemas.adminGuideSave, (input) => accountService.adminSaveGuide(input))
+  handle(Ipc.adminGuideUpload, accountSchemas.adminGuideUpload, (input) => accountService.adminUploadGuide(input))
 
   handle(Ipc.settingsUpdate, schemas.settingsUpdate, async (patch) => {
     const before = getSettings()

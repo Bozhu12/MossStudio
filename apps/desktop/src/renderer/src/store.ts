@@ -20,6 +20,7 @@ import type {
   Settings,
 } from '@shared/types'
 import type { UpdateChannel } from '@shared/install'
+import type { AuthSession } from '@shared/account'
 import { failedUpdateText, requiredUpdateMessage, type UpdateBusyReason, type UpdateRestartResult, type UpdaterState } from '@shared/update'
 import { isStudioReuseRequest, type StudioReuseRequest } from './lib/studioReuse'
 import { isStudioTryRequest, type StudioTryRequest } from './lib/studioTry'
@@ -49,6 +50,8 @@ interface RuntimeLogEvent {
 interface AppStore {
   ready: boolean
   loading: boolean
+  auth: AuthSession | null
+  setAuth: (auth: AuthSession) => void
   settings: Settings | null
   env: EnvReport | null
   /** The app update runtime (main/update), pushed on every change. */
@@ -444,6 +447,7 @@ export const useApp = create<AppStore>((set, get) => {
   return {
     ready: false,
     loading: false,
+    auth: null,
     settings: null,
     env: null,
     update: null,
@@ -479,9 +483,9 @@ export const useApp = create<AppStore>((set, get) => {
       set({ loading: true, error: null })
       try {
         document.documentElement.dataset.acrylic = String(window.clover.acrylic)
-        const settings = await call<Settings>(Ipc.settingsGet)
+        const [settings, auth] = await Promise.all([call<Settings>(Ipc.settingsGet), call<AuthSession>(Ipc.authStatus)])
         applyAppearance(settings)
-        set({ settings })
+        set({ settings, auth })
         subscribe()
 
         const before = { ...eventCounts }
@@ -537,6 +541,10 @@ export const useApp = create<AppStore>((set, get) => {
       } finally {
         set({ loading: false })
       }
+    },
+
+    setAuth(auth) {
+      set({ auth })
     },
 
     async refreshEnv() {
