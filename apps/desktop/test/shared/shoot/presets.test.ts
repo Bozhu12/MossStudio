@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { shootPoseSchema, shootStylePresetSchema } from '@shared/shoot/model'
-import {
-  APPEARANCE_WORD_BANK,
-  SHOOT_STYLE_PRESETS,
-  randomAppearance,
-  stylePresetById,
-} from '@shared/shoot/presets'
+import { APPEARANCE_WORD_BANK, SHOOT_STYLE_PRESETS, randomAppearance, stylePresetById } from '@shared/shoot/presets'
 
 describe('shoot presets and random appearance', () => {
   it('ships the 12 specified presets in order with Chinese labels and the 无预设 last', () => {

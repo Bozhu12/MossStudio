@@ -118,5 +118,4 @@ describe('expandRecipe', () => {
     expect(quiet.tasks).toHaveLength(24)
     expect(quiet.warnings).toEqual([])
   })
-
 })
