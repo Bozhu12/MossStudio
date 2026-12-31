@@ -1,0 +1,117 @@
+import { adapterStatuses } from '@shared/adapters'
+import type { ShootBatch, ShootTask } from '@shared/shoot'
+import type { Catalog, EngineFeatures } from '@shared/types'
+import { profileFor, randomSeed } from '../studio/defaults'
+import { resolveBundle } from '../studio/readiness'
+
+/**
+ * One frozen `ShootTask` snapshot as an engine job request for the local backend's
+ * `/api/engine-jobs`. Jobs carry `projectId` and never `canvasId`, so the board's
+ * per-source branch conflict and MAX_QUEUED_RUNS rules do not apply (design 3.5).
+ * Every attempt draws a fresh seed from `studio/defaults`; model binding comes
+ * from `studio/readiness`'s `resolveBundle` and the sampler profile from `profileFor`.
+ */
+
+export type ShootTaskRequest = { ok: true; body: Record<string, unknown>; notes: string[] } | { ok: false; message: string; retry: boolean }
+
+export interface TaskRequestOptions {
+  preferredBundleId?: string | null
+  random?: () => number
+}
+
+const BUNDLE_STORAGE_KEY = 'mossstudio.modelBundleId'
+
+function readPreferredBundle(): string | null {
+  try {
+    return localStorage.getItem(BUNDLE_STORAGE_KEY)
+  } catch {
+    // Storage unavailable (private mode): resolveBundle picks the installed default.
+    return null
+  }
+}
+
+/** An installed adapter tagged `edit` selects the edit-reference pool (design 3.6); none by default. */
+export function editAdapterFor(catalog: Pick<Catalog, 'adapters'> | null | undefined): { id: string; strength: number } | null {
+  const entry = catalog?.adapters.find((item) => item.installed && item.tags?.some((tag) => /^(edit|image-edit)$/i.test(tag)))
+  return entry ? { id: entry.id, strength: 1 } : null
+}
+
+export function taskRequest(
+  batch: ShootBatch,
+  task: ShootTask,
+  catalog: Pick<Catalog, 'bundles' | 'models' | 'adapters'> | null,
+  features: EngineFeatures | null,
+  options: TaskRequestOptions = {},
+): ShootTaskRequest {
+  if (!catalog) return { ok: false, message: '正在读取模型库…', retry: true }
+
+  const choice = resolveBundle(
+    catalog,
+    undefined,
+    options.preferredBundleId === undefined ? readPreferredBundle() : options.preferredBundleId,
+  )
+  if (!choice.bundle) {
+    const message = choice.unavailable ? '所选模型已不在模型库里，请到模型页选择' : '还没有可用的模型，请先到模型页下载'
+    return { ok: false, message, retry: false }
+  }
+  if (!choice.installed) return { ok: false, message: `「${choice.bundle.name}」还没有下载完`, retry: false }
+
+  const missing = adapterStatuses(task.request.adapters, catalog.adapters).filter((item) => !item.installed)
+  if (missing.length) {
+    return {
+      ok: false,
+      message: `LoRA ${missing.map((item) => `「${item.name}」`).join('')}找不到了，请到模型库重新安装或换一个画风`,
+      retry: false,
+    }
+  }
+
+  const notes: string[] = []
+  const dropAdapters = task.request.adapters.length > 0 && Boolean(features && !features.lora)
+  const adapters = dropAdapters ? [] : task.request.adapters
+  if (dropAdapters) notes.push('当前引擎不支持 LoRA，这组没有用画风 LoRA')
+
+  // Image pools follow what the engine reports; without support, prompts still run as text.
+  let vision = task.request.visionReferences
+  if (vision.paths.length && features && !features.visionReferences) {
+    notes.push('当前引擎还不支持人物参考图，这组只用文字描述')
+    vision = { ...vision, paths: [] }
+  }
+  if (vision.paths.length && vision.weight !== undefined && vision.weight < 1 && features && !features.visionGuidance) {
+    notes.push('当前引擎不支持调低参考强度，这组按 100% 参考强度画')
+    const { weight: _weight, ...rest } = vision
+    vision = rest
+  }
+
+  const references = task.request.references
+  if (references?.paths.length && features && !features.references) {
+    notes.push('当前引擎不支持编辑参考图，服装和姿势参考图未发送')
+  }
+
+  const portraitName = task.combo.portrait.name || '人像'
+  const outfitPart = task.combo.outfit ? ` × ${task.combo.outfit.name}` : ''
+  const title = `出片 · ${portraitName}${outfitPart} · ${task.combo.style.label}`.slice(0, 120)
+
+  return {
+    ok: true,
+    notes,
+    body: {
+      projectId: batch.projectId,
+      canvasTitle: title,
+      modelBinding: { bundleId: choice.bundle.id, ...choice.bundle.components },
+      modelName: choice.bundle.name,
+      prompt: task.request.prompt,
+      negativePrompt: task.request.negative,
+      adapters,
+      ...(vision.paths.length ? { visionReferences: vision } : {}),
+      ...(references?.paths.length && (!features || features.references) ? { references } : {}),
+      ...(task.request.sampling ? { sampling: task.request.sampling } : {}),
+      width: task.request.width,
+      height: task.request.height,
+      steps: task.request.steps,
+      cfg: task.request.cfg,
+      seed: randomSeed(options.random),
+      profile: profileFor(task.request.steps),
+      mode: 'runner',
+    },
+  }
+}

@@ -8,7 +8,7 @@ import { call } from '../../lib/api'
 import { electronStudioClient } from '../../lib/studioClient'
 import { useApp } from '../../store'
 import { readPreferredBundle } from './preferences'
-import { panelRequest, postPanelJob } from './submit'
+import { panelRequest, postEngineJob } from './submit'
 import type { SeriesUpdate } from './useSeries'
 
 const RETRY_DELAY = 3000
@@ -92,7 +92,7 @@ export function useDrawingQueue(options: {
           }
           for (const note of request.notes) notes.add(note)
           try {
-            const job = await postPanelJob(backend.current, request.body)
+            const job = await postEngineJob(backend.current, request.body)
             // The job may have moved on before the answer arrived; its latest record applies at once.
             const seen = useApp.getState().jobs.find((item) => item.id === job.id) ?? job
             latest.current.update((value) =>
