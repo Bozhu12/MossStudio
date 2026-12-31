@@ -1,32 +1,25 @@
 import { useEffect, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
 import type { EngineFeatures } from '@shared/types'
 import { Notice } from '../../components/common/Notice'
-import { Button, PageHeader, Switch } from '../../components/ui'
+import { PageHeader, Switch } from '../../components/ui'
 import { useApp } from '../../store'
-import { AgeGate } from './AgeGate'
 import { AssetDrawer } from './AssetDrawer'
 import { AxisStrip } from './AxisStrip'
 import { ComboBar } from './ComboBar'
-import { CreditsPage } from './CreditsPage'
 import { QueuePanel } from './QueuePanel'
 import { useShootStore } from './shootStore'
 import { useShootQueue } from './useShootQueue'
 
 /**
  * 快速出片 (`/shoot`): four axis strips (人像 / 服装 / 姿势 / 风格), the combo bar,
- * and the shared queue + result wall. `/shoot/credits` renders `CreditsPage` in
- * the same route root so Rail keeps 出片 active.
+ * and the shared queue + result wall.
  */
 export function ShootPage(): React.JSX.Element {
-  const location = useLocation()
-  const navigate = useNavigate()
   const runner = useShootQueue()
   const settings = useApp((state) => state.settings)
   const saveSettings = useApp((state) => state.saveSettings)
   const ensureProjectId = useShootStore((state) => state.ensureProjectId)
   const loadIndex = useShootStore((state) => state.loadAssetIndex)
-  const [ageOpen, setAgeOpen] = useState(false)
   const [features, setFeatures] = useState<EngineFeatures | null>(null)
 
   const projectId = useShootStore((state) => state.projectId)
@@ -46,9 +39,6 @@ export function ShootPage(): React.JSX.Element {
     }
   }, [runner])
 
-  const isCredits = location.pathname.replace(/\/+$/, '') === '/shoot/credits'
-  if (isCredits) return <CreditsPage />
-
   const sfwOnly = settings?.shootSfwOnly !== false
   const onSafeModeChange = (nextSafe: boolean): void => {
     if (nextSafe) {
@@ -57,8 +47,6 @@ export function ShootPage(): React.JSX.Element {
     }
     if (settings?.shootAdultConfirmed) {
       void saveSettings({ shootSfwOnly: false }).catch(() => undefined)
-    } else {
-      setAgeOpen(true)
     }
   }
 
@@ -69,15 +57,10 @@ export function ShootPage(): React.JSX.Element {
           title="快速出片"
           description="人像、服装、姿势和画风各选几张，按组合一次性铺开画；风格已默认选第一张，姿势可留空。"
           actions={
-            <>
-              <Button tone="ghost" onClick={() => void navigate('/shoot/credits')}>
-                素材来源与许可
-              </Button>
-              <div className="flex items-center gap-2 rounded-lg bg-panel px-3 py-1.5">
-                <Switch checked={sfwOnly} aria-label="安全模式" onCheckedChange={onSafeModeChange} />
-                <span className="text-ui text-ink-2">安全模式 {sfwOnly ? '开' : '关'}</span>
-              </div>
-            </>
+            <div className="flex items-center gap-2 rounded-lg bg-panel px-3 py-1.5">
+              <Switch checked={sfwOnly} aria-label="安全模式" onCheckedChange={onSafeModeChange} />
+              <span className="text-ui text-ink-2">安全模式 {sfwOnly ? '开' : '关'}</span>
+            </div>
           }
         />
 
@@ -98,11 +81,6 @@ export function ShootPage(): React.JSX.Element {
       </div>
 
       <AssetDrawer />
-      <AgeGate
-        open={ageOpen}
-        onClose={() => setAgeOpen(false)}
-        onConfirm={() => saveSettings({ shootAdultConfirmed: true, shootSfwOnly: false })}
-      />
     </div>
   )
 }
