@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { SHOOT_CATALOG_FILES, SHOOT_CATALOG_ORIGIN } from '@shared/shootIndex'
+import { SHOOT_CATALOG_FILES, SHOOT_CATALOG_ORIGIN, SHOOT_MIRROR_SOURCES } from '@shared/shootIndex'
 import {
   annotateOfflinePack,
   assertMirrorSourceAllowed,
@@ -129,6 +129,7 @@ beforeEach(() => {
 
 describe('CC0 offline pack licence gate', () => {
   it('only whitelists the two CC0 1.0 sources and rejects any other download request', async () => {
+    expect(SHOOT_MIRROR_SOURCES['shisei-costumes'].licenseSource).toContain('LICENSE-images')
     expect(isMirrorSourceAllowed('anhao-portraits')).toBe(true)
     expect(isMirrorSourceAllowed('shisei-costumes')).toBe(true)
     expect(isMirrorSourceAllowed('anhao-portraits', 'CC0-1.0')).toBe(true)

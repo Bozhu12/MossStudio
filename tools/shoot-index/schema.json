@@ -29,7 +29,7 @@
         "license": {
           "type": "string",
           "minLength": 1,
-          "description": "SPDX-style licence id. Only sources with license 'CC0-1.0' (anhao-portraits and shisei-costumes, verified 2026-12-31) may be mirrored into the local self-use offline pack; every other source is referenced at run time only. validate.mjs enforces the hard-coded CC0 whitelist."
+          "description": "SPDX-style licence id. Only sources with license 'CC0-1.0' (anhao-portraits and shisei-costumes, verified 2026-12-31; Shisei images via LICENSE-images, its root LICENSE is Apache-2.0 for code only) may be mirrored into the local self-use offline pack; every other source is referenced at run time only. validate.mjs enforces the hard-coded CC0 whitelist."
         },
         "licenseUrl": { "type": "string", "pattern": "^https://" },
         "homepage": { "type": "string", "pattern": "^https://" },

@@ -36,8 +36,11 @@ export const SHOOT_CATALOG_ALLOWED_HOSTS = [
  * Licence evidence checked 2026-12-31:
  * - anhao-portraits: https://ai-pose-gallery.anhao.app/guide states the
  *   portrait library follows CC0 1.0 (1,499 pictures, author ギア/@giaaibusi).
- * - shisei-costumes: https://github.com/wquguru/shisei is published under
- *   CC0 1.0 (57 outfits); the site asks to credit the source.
+ * - shisei-costumes: the repository's images/ and data/ are dedicated to the
+ *   public domain under CC0 1.0 via LICENSE-images
+ *   (https://github.com/wquguru/shisei/blob/main/LICENSE-images). The
+ *   repository root LICENSE is Apache-2.0 and covers code only; the site asks
+ *   to credit the source (57 outfits).
  *
  * The other four sources (anhao poses, ギア realistic/anime costumes, CharaDB)
  * explicitly forbid bulk download, automatic collection, mirroring and
@@ -56,7 +59,7 @@ export const SHOOT_MIRROR_SOURCES = {
   },
   'shisei-costumes': {
     license: SHOOT_MIRROR_LICENSE,
-    licenseSource: 'https://github.com/wquguru/shisei',
+    licenseSource: 'https://github.com/wquguru/shisei/blob/main/LICENSE-images',
     catalogFile: SHOOT_CATALOG_FILES.outfitsShisei,
     catalogName: 'costume-shisei-zh.json',
     expectedAssets: 57,

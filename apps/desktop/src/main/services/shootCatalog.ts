@@ -21,7 +21,8 @@ const SHARED_NOTES = {
   poses: '原站条款：免费供个人学习与 AI 生图参考，无需署名；禁止打包转售或付费分发。',
   gia: '原站条款：署名不要求（可选）；禁止批量下载、再分发、镜像与转载，只能逐张作生成参考。',
   giaAnime: '原站说明：仅收录元数据，图片由ギア原站提供；免费作 AI 生图参考，禁止批量下载、再分发或镜像。',
-  shisei: 'CC0 1.0 不要求署名；站方要求标注来源。逐张引用，不批量下载或镜像。',
+  shisei:
+    '图片由仓库 LICENSE-images 以 CC0 1.0 释出（仓库根 LICENSE 为 Apache-2.0，仅适用代码）；不要求署名，站方要求标注来源。逐张引用，不批量下载或镜像。',
   charadb: 'CharaDB 图片条款：免费使用、无需署名；禁止再分发、转载或再售原图（含修改后），不得用于真人或未成年人；仅作生成参考。',
 } as const
 
@@ -83,7 +84,7 @@ export const SHOOT_CATALOG_SOURCES: ShootAssetIndexSource[] = [
     homepage: 'https://github.com/wquguru/shisei',
     rating: 'sfw',
     notes:
-      'wquguru 的 AI 生成服装参考（Shisei · 中国历代，57 套多视角），CC0 1.0；站方要求标注来源。并非专业历史服饰复原。每张图只在运行时逐张引用，不批量下载或镜像。',
+      'wquguru 的 AI 生成服装参考（Shisei · 中国历代，57 套多视角），图片由仓库 LICENSE-images 以 CC0 1.0 释出（仓库根 LICENSE 为 Apache-2.0，仅适用代码）；站方要求标注来源。并非专业历史服饰复原。每张图只在运行时逐张引用，不批量下载或镜像。',
     bulkDownloadAllowed: false,
   },
   {

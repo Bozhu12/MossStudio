@@ -72,7 +72,7 @@ function isRealDate(text) {
 
 // Hard-coded CC0 1.0 mirror whitelist (licence checked 2026-12-31):
 // - anhao-portraits: https://ai-pose-gallery.anhao.app/guide declares CC0 1.0
-// - shisei-costumes: https://github.com/wquguru/shisei is CC0 1.0 (credit requested)
+// - shisei-costumes: https://github.com/wquguru/shisei/blob/main/LICENSE-images dedicates images/ and data/ to CC0 1.0 (the root LICENSE is Apache-2.0 for code only; credit requested)
 // The other four sources forbid bulk download / mirroring in their terms, so
 // only these two ids may carry license 'CC0-1.0' and be mirrored locally.
 const MIRROR_CC0_SOURCES = new Set(['anhao-portraits', 'shisei-costumes'])
