@@ -89,6 +89,7 @@ import { addInstallHandlers } from './install'
 import { addTrainingHandlers } from './training'
 import { addModelImportHandlers, finishModelImport } from './modelImport'
 import { addShootHandlers } from './shoot'
+import { addAccountHandlers } from './account'
 
 export * from './fixtures'
 export * from './scenarios'
@@ -96,6 +97,7 @@ export * from './install'
 export * from './training'
 export * from './modelImport'
 export * from './shoot'
+export * from './account'
 
 export type CloverBridge = Window['clover']
 
@@ -1469,6 +1471,10 @@ function defaultHandlers(): Map<string, Handler> {
     (code, message) => new MockIpcError(code, message),
   )
   addShootHandlers(
+    (channel, handler) => h.set(channel, handler),
+    (code, message) => new MockIpcError(code, message),
+  )
+  addAccountHandlers(
     (channel, handler) => h.set(channel, handler),
     (code, message) => new MockIpcError(code, message),
   )

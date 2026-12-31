@@ -77,6 +77,7 @@ import {
 import { installStateFixture, type MockInstallState } from './install'
 import type { MockImportFile } from './modelImport'
 import { shootIndexFixture } from './shoot'
+import { accountStateFixture, type MockAccountState } from './account'
 import { combinationBundle } from '@shared/modelCombos'
 import {
   trainingBlockedFixture,
@@ -119,6 +120,8 @@ export function agentsStateFixture(patch: Partial<MockAgentsState> = {}): MockAg
 export interface MockBackendState {
   /** Shared model folders (ComfyUI and others): whether their files can be read, and whether 自动扫描 fails. */
   sharedModelDirectory?: { available: boolean; failRefresh?: boolean }
+  /** Answers what main knows about accounts and the admin backend (account:*, admin:*). */
+  account: MockAccountState
   settings: Settings
   env: EnvReport | null
   /** The update runtime (main/update); handlers keep it in step like main does. */
@@ -232,6 +235,7 @@ export type ScenarioName =
   | 'trainings'
   | 'externalAgents'
   | 'workerHost'
+  | 'signedOut'
 
 /**
  * First runs on the machines of ./machines.ts (old NVIDIA driver, Turing, Volta, AMD with/without ROCm, Intel, several GPUs, macOS,
@@ -256,6 +260,7 @@ export function scenario(name: ScenarioName = 'ready', patch: Partial<MockBacken
   // Existing scenarios start past the first-launch consent modal; consent tests override diagnosticsConsentAsked: false.
   const scenarioSettings = (override: Partial<Settings>): Settings => settingsFixture({ diagnosticsConsentAsked: true, ...override })
   const base: MockBackendState = {
+    account: accountStateFixture(),
     settings: scenarioSettings({ onboardingState: 'completed' }),
     env: envReportFixture(),
     update: updaterStateFixture(),
@@ -362,6 +367,20 @@ export function scenario(name: ScenarioName = 'ready', patch: Partial<MockBacken
     }),
     /** Engine and the recommended bundle installed. */
     ready: () => ({}),
+    /** No local login session: the app opens on the email-code login page. */
+    signedOut: () => ({
+      account: accountStateFixture({
+        session: {
+          authenticated: false,
+          email: null,
+          isAdmin: true,
+          owner: true,
+          projectId: null,
+          machineCode: 'MOCK-MACHINE-0001',
+          configError: null,
+        },
+      }),
+    }),
     /** 导入模型: what the engine says about the files a spec drops or picks (importFixtures), the runtime config already here. */
     modelImport: () => ({
       catalog: catalogFixture({ installed: [...SFT_BUNDLE_IDS, 'moss-runtime-config'] }),
