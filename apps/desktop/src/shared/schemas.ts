@@ -985,6 +985,7 @@ export const schemas = {
   mangaSave: mangaSeriesSaveSchema,
   shootSave: shootBatchSaveSchema,
   shootDelete: z.object({ id: z.string().min(1).max(120) }),
+  shootAssetIndex: z.object({ force: z.boolean().optional() }),
   shootAssetFetch: z.object({
     sourceId: z.string().min(1).max(120),
     assetId: z.string().min(1).max(200),
