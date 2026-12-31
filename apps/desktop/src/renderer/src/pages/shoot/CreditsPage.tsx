@@ -50,7 +50,10 @@ export function CreditsPage(): React.JSX.Element {
             title="安全模式与年龄确认"
             description="默认只展示 SFW 素材（shootSfwOnly 默认开）。关闭安全模式前会一次性要求确认已满 18 岁；确认记录保存在本机设置中。"
           />
-          <Row title="内置画风预设" description="12 个画风预设是应用自带的文字描述，不含第三方图片。" />
+          <Row
+            title="内置画风预设"
+            description="12 个画风预设的文字提示词随软件提供；画风卡片上的样片图保存在本机数据目录或由远端索引运行时引用，不随安装包分发。"
+          />
         </Group>
       </Section>
       {!index && loading ? <LoadingRow label="正在读取素材来源…" /> : null}

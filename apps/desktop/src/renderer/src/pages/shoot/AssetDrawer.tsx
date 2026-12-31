@@ -12,6 +12,9 @@ import { AXIS_LABELS } from './AxisStrip'
 import { creditLabel, isSfwItem, sourceOfItem, thumbKeyOf } from './assets'
 import { useShootStore } from './shootStore'
 import { cloverUrl } from '../../lib/clover'
+import { StyleCoverThumb } from './StyleCoverThumb'
+import { StyleSampleLightbox } from './StyleSampleLightbox'
+import { mergeStyleSamples, remoteStyleItemsForPreset } from './styleSamples'
 
 /** Remote index item plus the matching source metadata for badges and terms. */
 interface RemoteCard {
@@ -58,6 +61,7 @@ export function AssetDrawer(): React.JSX.Element {
   const navigate = useNavigate()
 
   const [lightbox, setLightbox] = useState<ShootAssetIndexItem | null>(null)
+  const [styleLightboxId, setStyleLightboxId] = useState<string | null>(null)
   const [online, setOnline] = useState(() => navigator.onLine)
 
   useEffect(() => {
@@ -130,6 +134,18 @@ export function AssetDrawer(): React.JSX.Element {
 
   const lightboxSource = lightbox ? sourceOfItem(assetIndex, lightbox) : undefined
   const requestThumbs = useShootStore((state) => state.requestThumbs)
+  const localStyleSamples = useShootStore((state) => state.styleSamples)
+
+  const presetSampleViews = useMemo(() => {
+    const map: Record<string, ReturnType<typeof mergeStyleSamples>> = {}
+    for (const preset of SHOOT_STYLE_PRESETS) {
+      const remoteItems = remoteStyleItemsForPreset(assetIndex, preset.id, preset.label, canSeeR18)
+      map[preset.id] = mergeStyleSamples(localStyleSamples[preset.id] ?? [], remoteItems, assetIndex)
+    }
+    return map
+  }, [assetIndex, canSeeR18, localStyleSamples])
+
+  const activeStylePreset = styleLightboxId ? SHOOT_STYLE_PRESETS.find((preset) => preset.id === styleLightboxId) : undefined
 
   useEffect(() => {
     if (lightbox) requestThumbs([{ sourceId: lightbox.sourceId, id: lightbox.id }])
@@ -253,23 +269,37 @@ export function AssetDrawer(): React.JSX.Element {
                   if (card.kind === 'preset') {
                     const { preset } = card
                     const selected = recipe.styleIds.includes(preset.id)
+                    const views = presetSampleViews[preset.id] ?? []
+                    const localCount = (localStyleSamples[preset.id] ?? []).length
+                    const remoteFallback = !localCount
+                      ? remoteStyleItemsForPreset(assetIndex, preset.id, preset.label, canSeeR18)[0]
+                      : undefined
                     return (
                       <div
                         key={preset.id}
                         data-asset-card={preset.id}
                         className={cn('flex flex-col rounded-lg bg-panel p-2.5', selected && 'outline-2 outline-accent')}
                       >
+                        <StyleCoverThumb
+                          styleId={preset.id}
+                          label={preset.label}
+                          remoteFallback={remoteFallback}
+                          onOpen={() => setStyleLightboxId(preset.id)}
+                        />
                         <button
                           type="button"
                           aria-label={`选择 ${preset.label}`}
                           aria-pressed={selected}
                           onClick={() => toggle(card)}
-                          className="flex flex-col items-start gap-1 text-left"
+                          className="mt-2 flex flex-col items-start gap-1 text-left"
                         >
                           <span className="text-control font-medium text-ink">{preset.label}</span>
                           <span className="line-clamp-3 text-caption text-ink-2">{preset.prompt || '不加额外画风描述'}</span>
                         </button>
-                        <span className="mt-2 text-micro text-ink-2">内置画风 · 随软件提供</span>
+                        <div className="mt-auto flex items-center justify-between gap-2 pt-2 text-micro text-ink-2">
+                          <span>内置画风</span>
+                          <span data-style-sample-count={preset.id}>{views.length ? `${views.length} 张样片` : '暂无样片'}</span>
+                        </div>
                       </div>
                     )
                   }
@@ -347,6 +377,20 @@ export function AssetDrawer(): React.JSX.Element {
           ) : null}
         </div>
       </Sheet>
+
+      <StyleSampleLightbox
+        open={Boolean(styleLightboxId)}
+        styleId={activeStylePreset?.id ?? ''}
+        presetLabel={activeStylePreset?.label ?? '画风'}
+        items={activeStylePreset ? (presetSampleViews[activeStylePreset.id] ?? []) : []}
+        initialIndex={0}
+        onClose={() => setStyleLightboxId(null)}
+        onSelectStyle={() => {
+          if (!activeStylePreset) return
+          if (!recipe.styleIds.includes(activeStylePreset.id)) toggleStyle(activeStylePreset.id)
+          setStyleLightboxId(null)
+        }}
+      />
 
       <Modal
         open={Boolean(lightbox)}
