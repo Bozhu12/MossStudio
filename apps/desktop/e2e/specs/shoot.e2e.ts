@@ -262,29 +262,33 @@ describe('shoot page', () => {
       for (const id of ids) window.__mock.finishJob(id)
     }, runningIds)
 
-    await expect(page.locator('[data-task-state="done"]').count()).resolves.toBe(3)
+    await expect.poll(() => page.locator('[data-task-state="done"]').count(), { timeout: 5000 }).toBe(3)
     await settle(page, 400)
     expect(await page.locator('[data-task-state="running"], [data-task-state="sending"]').count()).toBe(0)
     expect(await page.locator('[data-task-state="queued"]').count()).toBe(1)
 
     // Resume lets the held task into 正在画; pause again, then cancel everything.
     await queueSection.getByRole('button', { name: '继续', exact: true }).click()
-    await expect(page.locator('[data-task-state="running"]').count()).resolves.toBe(1)
+    await expect.poll(() => page.locator('[data-task-state="running"]').count(), { timeout: 5000 }).toBe(1)
 
     await queueSection.getByRole('button', { name: '全部取消' }).click()
     const confirm = page.getByRole('dialog', { name: '全部取消这批出片？' })
     await confirm.getByRole('button', { name: '全部取消' }).click()
 
-    await expect(page.locator('[data-task-state="queued"]').count()).resolves.toBe(0)
-    await expect(root.getByText('排队中', { exact: true }).count()).resolves.toBe(0)
+    await expect.poll(() => page.locator('[data-task-state="queued"]').count(), { timeout: 5000 }).toBe(0)
+    await expect.poll(() => root.getByText('排队中', { exact: true }).count(), { timeout: 5000 }).toBe(0)
     // The 3 tasks finished before cancelling stay done (已完成保留); the 1 running task is cancelled.
-    await expect(page.locator('[data-task-state="cancelled"]').count()).resolves.toBe(1)
-    await expect(page.locator('[data-task-state="done"]').count()).resolves.toBe(3)
-    expect(
-      await page.evaluate(() =>
-        window.__mock.state.shoot.some((batch) => batch.tasks.every((task) => task.state !== 'queued' && task.state !== 'waiting')),
-      ),
-    ).toBe(true)
+    await expect.poll(() => page.locator('[data-task-state="cancelled"]').count(), { timeout: 5000 }).toBe(1)
+    await expect.poll(() => page.locator('[data-task-state="done"]').count(), { timeout: 5000 }).toBe(3)
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() =>
+            window.__mock.state.shoot.some((batch) => batch.tasks.every((task) => task.state !== 'queued' && task.state !== 'waiting')),
+          ),
+        { timeout: 5000 },
+      )
+      .toBe(true)
   })
 
   it('shows 「15 秒后重试」 after a task fails, following batchPolicy backoff', async () => {
