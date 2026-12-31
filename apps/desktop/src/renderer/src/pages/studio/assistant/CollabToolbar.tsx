@@ -157,6 +157,7 @@ export function useToolFlags() {
   return {
     gbcEnabled: s?.gbcEnabled === true,
     trainingEnabled: s?.trainingEnabled === true,
+    shootEnabled: s?.shootEnabled === true,
     remoteHostsEnabled: s?.remoteHostsEnabled === true,
     workerHostsEnabled: s?.remoteHostsEnabled === true && s.workerHostsEnabled === true,
     externalImageEditEnabled: s?.externalAgentsEnabled === true && s.externalImageEditEnabled === true,

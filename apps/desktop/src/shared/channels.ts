@@ -109,6 +109,16 @@ export const Ipc = {
   mangaGet: 'manga:get',
   /** MangaSeriesSave → MangaSeries (a new series also gets its backing Studio project). */
   mangaSave: 'manga:save',
+  /** 出片 batches (shared/shoot/model.ts): → ShootBatch[] (full batches, for restart reconcile). */
+  shootList: 'shoot:list',
+  /** shootBatchSaveSchema -> ShootBatch; main persists only, the renderer owns task state. */
+  shootSave: 'shoot:save',
+  /** `{ id }` removes a saved 出片 batch. */
+  shootDelete: 'shoot:delete',
+  /** Fetches or returns the cached remote asset index (ShootAssetIndex). */
+  shootAssetIndex: 'shoot:asset-index',
+  /** `{ sourceId, assetId, projectId, kind? }` fetches an allowed-host picture into cache or project assets. */
+  shootAssetFetch: 'shoot:asset-fetch',
   /** `{ id }`: removes the series and its pictures. */
   mangaDelete: 'manga:delete',
   /** `{ title, chapterNumber, pages: Uint8Array[] }` → the folder written, or null when the folder dialog is canceled. */

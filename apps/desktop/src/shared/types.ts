@@ -272,6 +272,16 @@ export interface Settings {
   remoteHostsEnabled: boolean
   /** Optional feature: LoRA training. Off by default. */
   trainingEnabled: boolean
+  /** Optional feature: 快速出片 combination batches. Off by default while rolling out (ADR-0019). */
+  shootEnabled: boolean
+  /** 安全模式: hides r18 asset sources and presets. On by default; turning it off asks the age gate once. */
+  shootSfwOnly: boolean
+  /** Set once the person confirms they are 18 or older in the age gate. */
+  shootAdultConfirmed: boolean
+  /** Concurrent shoot jobs sent to the engine at once (1–4, default 2). */
+  shootConcurrency: number
+  /** Read-only asset thumbnail cache cap in MB (default 256). */
+  shootAssetCacheMb: number
   /** Optional feature: 拆成区域 with KohakuGBC. Off by default. */
   gbcEnabled: boolean
   /** Optional Studio picker; does not grant access to any tool. */
@@ -309,6 +319,39 @@ export interface Settings {
   usageStatsEnabled: boolean
   /** Opt-in prompt & tool allowing built-in assistant and MCP CLI agents to report app problems. */
   agentProblemReportEnabled: boolean
+}
+
+/** Remote 出片 asset index (metadata only; images load from their origin on demand, never bundled). */
+export interface ShootAssetIndex {
+  version: number
+  updatedAt: string
+  sources: ShootAssetIndexSource[]
+}
+
+export interface ShootAssetIndexSource {
+  id: string
+  label: string
+  homepage: string
+  license: { id: string; name: string; url: string }
+  terms: string
+  creditRequired: boolean
+  /** Hosts the main process may fetch image files from for this source. */
+  allowedHosts: string[]
+  rating: 'sfw' | 'r18'
+  /** Set to 'disabled' in the index repo to withdraw a source without an app release. */
+  status?: 'active' | 'disabled'
+  items: ShootAssetIndexItem[]
+}
+
+export interface ShootAssetIndexItem {
+  id: string
+  name: string
+  category?: string
+  thumb: string
+  full: string
+  page?: string
+  author?: string
+  tags?: string[]
 }
 
 export type GpuSelection = 'auto' | { uuid: string }

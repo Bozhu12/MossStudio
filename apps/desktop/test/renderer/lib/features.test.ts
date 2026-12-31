@@ -2,7 +2,16 @@ import { describe, expect, it } from 'vitest'
 import { FEATURES, featureEnabled, featureVisibility } from '@renderer/lib/features'
 import { settingsFixture } from '../../mocks/backend'
 
-const ALL_OFF = { remoteHosts: false, workerHosts: false, training: false, gbc: false, lan: false, externalAgents: false, toolHub: false }
+const ALL_OFF = {
+  remoteHosts: false,
+  workerHosts: false,
+  training: false,
+  shoot: false,
+  gbc: false,
+  lan: false,
+  externalAgents: false,
+  toolHub: false,
+}
 
 describe('lib/features', () => {
   it('lists each optional feature once with copy', () => {
@@ -10,6 +19,7 @@ describe('lib/features', () => {
       'remoteHostsEnabled',
       'workerHostsEnabled',
       'trainingEnabled',
+      'shootEnabled',
       'gbcEnabled',
       'lanWebEnabled',
       'externalAgentsEnabled',
@@ -26,6 +36,7 @@ describe('lib/features', () => {
   it('reads each toggle independently', () => {
     expect(featureVisibility(settingsFixture({ toolHubEnabled: true }))).toEqual({ ...ALL_OFF, toolHub: true })
     expect(featureVisibility(settingsFixture({ trainingEnabled: true }))).toEqual({ ...ALL_OFF, training: true })
+    expect(featureVisibility(settingsFixture({ shootEnabled: true }))).toEqual({ ...ALL_OFF, shoot: true })
     expect(featureVisibility(settingsFixture({ remoteHostsEnabled: true, lanWebEnabled: true }))).toEqual({
       ...ALL_OFF,
       remoteHosts: true,

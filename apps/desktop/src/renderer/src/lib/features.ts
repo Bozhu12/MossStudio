@@ -5,6 +5,7 @@ export type FeatureKey =
   | 'remoteHostsEnabled'
   | 'workerHostsEnabled'
   | 'trainingEnabled'
+  | 'shootEnabled'
   | 'gbcEnabled'
   | 'lanWebEnabled'
   | 'externalAgentsEnabled'
@@ -35,6 +36,11 @@ export const FEATURES: FeatureInfo[] = [
     key: 'trainingEnabled',
     label: '训练',
     description: '用自己的图片训练 LoRA，训练好的 LoRA 可以直接在创作中使用。',
+  },
+  {
+    key: 'shootEnabled',
+    label: '出片',
+    description: '把选好的人像、服装、姿势和画风铺成组合批量出图，先出一组方便挑选。',
   },
   {
     key: 'gbcEnabled',
@@ -69,6 +75,7 @@ export function featureVisibility(settings: Pick<Settings, FeatureKey> | null | 
   remoteHosts: boolean
   workerHosts: boolean
   training: boolean
+  shoot: boolean
   gbc: boolean
   lan: boolean
   externalAgents: boolean
@@ -78,6 +85,7 @@ export function featureVisibility(settings: Pick<Settings, FeatureKey> | null | 
     remoteHosts: featureEnabled(settings, 'remoteHostsEnabled'),
     workerHosts: featureEnabled(settings, 'workerHostsEnabled'),
     training: featureEnabled(settings, 'trainingEnabled'),
+    shoot: featureEnabled(settings, 'shootEnabled'),
     gbc: featureEnabled(settings, 'gbcEnabled'),
     lan: featureEnabled(settings, 'lanWebEnabled'),
     externalAgents: featureEnabled(settings, 'externalAgentsEnabled'),

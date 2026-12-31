@@ -4,6 +4,7 @@ import { DIMENSION_STEP, MAX_DIMENSION, MIN_DIMENSION, PIXEL_BUDGET_MESSAGE, wit
 import { agentCardAnswerSchema } from './agent/cards'
 import { UPDATE_CHANNELS } from './install'
 import { mangaSeriesSaveSchema } from './manga/model'
+import { shootBatchSaveSchema } from './shoot'
 
 const pathLike = z.string().trim().min(1, '目录路径不能为空').max(4096)
 const urlLike = z
@@ -596,6 +597,11 @@ export const schemas = {
       githubToken: z.string().max(200).nullable().optional(),
       remoteHostsEnabled: z.boolean(),
       trainingEnabled: z.boolean(),
+      shootEnabled: z.boolean(),
+      shootSfwOnly: z.boolean(),
+      shootAdultConfirmed: z.boolean(),
+      shootConcurrency: z.number().int().min(1).max(4),
+      shootAssetCacheMb: z.number().int().min(32).max(4096),
       gbcEnabled: z.boolean(),
       toolHubEnabled: z.boolean(),
       externalAgentsEnabled: z.boolean(),
@@ -977,6 +983,14 @@ export const schemas = {
 
   mangaId: z.object({ id: z.string().min(1).max(120) }),
   mangaSave: mangaSeriesSaveSchema,
+  shootSave: shootBatchSaveSchema,
+  shootDelete: z.object({ id: z.string().min(1).max(120) }),
+  shootAssetFetch: z.object({
+    sourceId: z.string().min(1).max(120),
+    assetId: z.string().min(1).max(200),
+    projectId: z.string().min(1).max(120),
+    kind: z.enum(['thumb', 'full']).optional(),
+  }),
   mangaExport: z.object({
     title: z.string().min(1).max(120),
     chapterNumber: z.number().int().min(1).max(9999),

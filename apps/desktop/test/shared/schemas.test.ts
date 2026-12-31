@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import { jobInputsSchema, type Schemas, schemas } from '@shared/schemas'
 import { mangaSeriesFixture } from '../mocks/backend/manga'
+import { startBatch } from '@shared/shoot'
 
 const long = (length: number, char = 'a') => char.repeat(length)
 
@@ -61,6 +62,21 @@ const job = { instanceId: 'i1', prompt: 'a cat', width: 512, height: 512, steps:
 
 const { schemaVersion: _version, createdAt: _created, updatedAt: _updated, ...mangaSave } = mangaSeriesFixture()
 const { id: _mangaId, projectId: _mangaProject, ...newManga } = mangaSave
+const shootBatch = startBatch(
+  {
+    projectId: 'project-1',
+    portraits: [{ sourceId: 'test', assetId: 'p1', name: '人像', localPath: '/assets/p1.png', rating: 'sfw' }],
+    outfits: [],
+    poses: [{ description: '站立' }],
+    styleIds: ['realistic'],
+    copies: 1,
+    draft: true,
+    size: { width: 1024, height: 1024 },
+    extraPrompt: '',
+  },
+  { batchId: 'batch-1', now: 1_700_000_000_000 },
+)
+const { id: _shootId, createdAt: _shootCreated, ...newShootBatch } = shootBatch
 const fourPanels = ['a', 'b', 'c', 'd'].map((id) => ({ ...newManga.chapters[0]!.pages[0]!.panels[0]!, id }))
 const mangaWithPage = (page: Record<string, unknown>): unknown => ({
   ...newManga,
@@ -201,6 +217,13 @@ const cases = {
       'agent problem reporting toggle': { agentProblemReportEnabled: true },
       'Moss Bot settings': { mossBotEnabled: true, mossBotProviderId: 'provider-2', mossBotOmpPath: '/opt/bin/omp' },
       'Moss Bot defaults': { mossBotEnabled: false, mossBotProviderId: null, mossBotOmpPath: null },
+      '出片 settings': {
+        shootEnabled: true,
+        shootSfwOnly: false,
+        shootAdultConfirmed: true,
+        shootConcurrency: 4,
+        shootAssetCacheMb: 512,
+      },
     },
     rejects: {
       'non-boolean tool hub switch': { toolHubEnabled: 'true' },
@@ -228,6 +251,10 @@ const cases = {
       'empty GBC model': { gbcProviderId: '' },
       'empty 助手和漫画 model': { languageProviderId: '' },
       'non-boolean Moss Bot switch': { mossBotEnabled: 'yes' },
+      'non-boolean shoot switch': { shootEnabled: 'true' },
+      'shoot concurrency 0': { shootConcurrency: 0 },
+      'shoot concurrency 5': { shootConcurrency: 5 },
+      'shoot cache too small': { shootAssetCacheMb: 16 },
       'empty Moss Bot model': { mossBotProviderId: '' },
       'overlong Moss Bot omp path': { mossBotOmpPath: 'x'.repeat(4097) },
       'unknown engine package': { engineDeviceOverrides: { 'GPU-1': 'cu11' } },
@@ -841,6 +868,32 @@ const cases = {
   },
 
   mangaId: { valid: { id: 'manga-1' }, rejects: { 'empty id': { id: '' } } },
+
+  shootSave: {
+    valid: shootBatch,
+    accepts: { 'a new batch without id or createdAt': newShootBatch },
+    rejects: {
+      'empty projectId': { ...shootBatch, projectId: '' },
+      'unknown batch state': { ...shootBatch, state: 'stopped' },
+      'invalid copies': { ...shootBatch, recipe: { ...shootBatch.recipe, copies: 3 } },
+      'unknown task state': { ...shootBatch, tasks: [{ ...shootBatch.tasks[0], state: 'review' }] },
+    },
+  },
+
+  shootDelete: {
+    valid: { id: 'batch-1' },
+    rejects: { 'empty id': { id: '' }, 'overlong id': { id: long(121) } },
+  },
+
+  shootAssetFetch: {
+    valid: { sourceId: 'anhao-portraits', assetId: 'p-001', projectId: 'project-1' },
+    accepts: { 'thumb fetch': { sourceId: 'anhao-portraits', assetId: 'p-001', projectId: 'project-1', kind: 'thumb' } },
+    rejects: {
+      'empty sourceId': { sourceId: '', assetId: 'p-001', projectId: 'project-1' },
+      'empty assetId': { sourceId: 'anhao-portraits', assetId: '', projectId: 'project-1' },
+      'unknown kind': { sourceId: 'anhao-portraits', assetId: 'p-001', projectId: 'project-1', kind: 'huge' },
+    },
+  },
 
   mangaSave: {
     valid: newManga,
