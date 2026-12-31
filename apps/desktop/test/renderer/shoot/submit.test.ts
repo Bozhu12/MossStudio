@@ -69,6 +69,39 @@ describe('shoot taskRequest', () => {
     expect(result.notes.length).toBeGreaterThanOrEqual(2)
   })
 
+  it('passes portraitStrength 1.2 through as vision weight on vision_guidance engines and omits it otherwise', () => {
+    const guidedFeatures: EngineFeatures = { ...features, visionGuidance: true }
+    const highBatch = startBatch(recipe({ portraitStrength: 1.2 }), { id: 'batch-w12', features: guidedFeatures })
+    const high = taskRequest(highBatch, highBatch.tasks[0]!, catalog, guidedFeatures, { preferredBundleId: null })
+    expect(high.ok).toBe(true)
+    if (high.ok) {
+      expect((high.body['visionReferences'] as { weight?: number }).weight).toBe(1.2)
+      expect(high.notes.some((note) => note.includes('高于 100%'))).toBe(true)
+    }
+
+    // Default 1.0 omits `weight` so the engine does not run its extra cond pass.
+    const normalBatch = startBatch(recipe({ portraitStrength: 1 }), { id: 'batch-w1', features: guidedFeatures })
+    const normal = taskRequest(normalBatch, normalBatch.tasks[0]!, catalog, guidedFeatures, { preferredBundleId: null })
+    expect(normal.ok).toBe(true)
+    if (normal.ok) expect('weight' in (normal.body['visionReferences'] as object)).toBe(false)
+
+    // Below 1 passes through on vision_guidance engines, and is dropped on engines without vision_guidance.
+    const lowBatch = startBatch(recipe({ portraitStrength: 0.7 }), { id: 'batch-w07', features: guidedFeatures })
+    const low = taskRequest(lowBatch, lowBatch.tasks[0]!, catalog, guidedFeatures, { preferredBundleId: null })
+    expect(low.ok && (low.body['visionReferences'] as { weight?: number }).weight).toBe(0.7)
+
+    const legacyFeatures: EngineFeatures = { ...features, visionGuidance: false }
+    const legacyHighBatch = startBatch(recipe({ portraitStrength: 1.2 }), { id: 'batch-w12l', features: legacyFeatures })
+    const legacy = taskRequest(legacyHighBatch, legacyHighBatch.tasks[0]!, catalog, legacyFeatures, {
+      preferredBundleId: null,
+    })
+    expect(legacy.ok).toBe(true)
+    if (legacy.ok) {
+      expect('weight' in (legacy.body['visionReferences'] as object)).toBe(false)
+      expect(legacy.notes.some((note) => note.includes('不支持调参考强度'))).toBe(true)
+    }
+  })
+
   it('reports missing model libraries or uninstalled bundles with retry flags', () => {
     const batch = startBatch(recipe(), { id: 'batch-3', features })
     const task = batch.tasks[0]!

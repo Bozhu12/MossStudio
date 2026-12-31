@@ -19,6 +19,12 @@ export interface TaskRequestOptions {
   random?: () => number
 }
 
+/** Matches `shootRecipeSchema.portraitStrength` (0.5–1.5). */
+export function clampShootStrength(value: number | undefined): number {
+  const numeric = value ?? 1
+  return Number.isFinite(numeric) ? Math.min(1.5, Math.max(0.5, numeric)) : 1
+}
+
 const BUNDLE_STORAGE_KEY = 'mossstudio.modelBundleId'
 
 function readPreferredBundle(): string | null {
@@ -76,10 +82,23 @@ export function taskRequest(
     notes.push('当前引擎还不支持人物参考图，这组只用文字描述')
     vision = { ...vision, paths: [] }
   }
-  if (vision.paths.length && vision.weight !== undefined && vision.weight < 1 && features && !features.visionGuidance) {
-    notes.push('当前引擎不支持调低参考强度，这组按 100% 参考强度画')
+  // MossInfer's `vision_guidance` blends `plain + w * (with_images - plain)` for w in 0..2
+  // (mossinfer.h): below 1 pulls less, above 1 pulls more. Domain compile already writes
+  // w < 1 into the frozen request; weights >= 1 need to come from the frozen recipe so >1 works.
+  if (vision.paths.length && vision.weight !== undefined && vision.weight >= 1) {
     const { weight: _weight, ...rest } = vision
     vision = rest
+  }
+  if (vision.paths.length) {
+    const desired = clampShootStrength(batch.recipe.portraitStrength)
+    if (features?.visionGuidance === true) {
+      if (desired !== 1) vision = { ...vision, weight: desired }
+      if (desired > 1) notes.push('参考强度高于 100% 会多跑一次无参考编码，单张稍慢')
+    } else if (features && !features.visionGuidance) {
+      if (vision.weight !== undefined || desired !== 1) notes.push('当前引擎不支持调参考强度，这组按 100% 参考强度画')
+      const { weight: _weight, ...rest } = vision
+      vision = rest
+    }
   }
 
   const references = task.request.references

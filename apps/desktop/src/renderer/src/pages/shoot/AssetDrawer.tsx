@@ -1,5 +1,5 @@
 import { Check, ExternalLink, Image as ImageIcon, Sparkles } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Ipc } from '@shared/channels'
 import { SHOOT_AXES, SHOOT_STYLE_PRESETS, type ShootStylePreset } from '@shared/shoot'
@@ -9,8 +9,9 @@ import { Button, EmptyState, Input, LoadingRow, Modal, Pill, ProgressBar, Sheet,
 import { Notice } from '../../components/common/Notice'
 import { useApp } from '../../store'
 import { AXIS_LABELS } from './AxisStrip'
-import { creditLabel, isSfwItem, sourceOfItem } from './assets'
+import { creditLabel, isSfwItem, sourceOfItem, thumbKeyOf } from './assets'
 import { useShootStore } from './shootStore'
+import { cloverUrl } from '../../lib/clover'
 
 /** Remote index item plus the matching source metadata for badges and terms. */
 interface RemoteCard {
@@ -48,6 +49,7 @@ export function AssetDrawer(): React.JSX.Element {
   const clearAssetError = useShootStore((state) => state.clearAssetError)
   const fetchingKeys = useShootStore((state) => state.fetchingKeys)
   const recipe = useShootStore((state) => state.recipe)
+  const thumbUrls = useShootStore((state) => state.thumbUrls)
   const toggleCatalogItem = useShootStore((state) => state.toggleCatalogItem)
   const toggleStyle = useShootStore((state) => state.toggleStyle)
   const settings = useApp((state) => state.settings)
@@ -127,6 +129,19 @@ export function AssetDrawer(): React.JSX.Element {
   }
 
   const lightboxSource = lightbox ? sourceOfItem(assetIndex, lightbox) : undefined
+  const requestThumbs = useShootStore((state) => state.requestThumbs)
+
+  useEffect(() => {
+    if (lightbox) requestThumbs([{ sourceId: lightbox.sourceId, id: lightbox.id }])
+  }, [lightbox, requestThumbs])
+
+  // Lightbox also shows only project-local or cache-served files, never a direct origin URL.
+  const lightboxSrc = useMemo(() => {
+    if (!lightbox) return undefined
+    const selectedAssets = [...recipe.portraits, ...recipe.outfits, ...recipe.poses.flatMap((pose) => (pose.asset ? [pose.asset] : []))]
+    const localPath = selectedAssets.find((asset) => asset.assetId === lightbox.id)?.localPath
+    return localPath ? cloverUrl(localPath) : thumbUrls[thumbKeyOf(lightbox.sourceId, lightbox.id)]
+  }, [lightbox, recipe, thumbUrls])
 
   return (
     <>
@@ -277,7 +292,7 @@ export function AssetDrawer(): React.JSX.Element {
                         onClick={() => toggle(card)}
                         className="relative block aspect-square w-full overflow-hidden bg-well"
                       >
-                        <AssetThumb item={item} />
+                        <CachedAssetThumb sourceId={item.sourceId} assetId={item.id} name={item.name} />
                         <span
                           className="absolute left-1.5 top-1.5 max-w-[calc(100%-12px)] truncate rounded bg-panel px-1.5 py-0.5 text-micro text-ink"
                           title={creditLabel({ source: card.sourceName, license: item.license })}
@@ -361,8 +376,15 @@ export function AssetDrawer(): React.JSX.Element {
       >
         {lightbox ? (
           <div className="flex flex-col gap-3">
-            <div className="flex max-h-[42vh] items-center justify-center overflow-hidden rounded-lg bg-well">
-              <img src={lightbox.full || lightbox.thumb} alt={lightbox.name} className="max-h-[42vh] w-auto object-contain" />
+            <div className="flex h-64 items-center justify-center overflow-hidden rounded-lg bg-well">
+              {lightboxSrc ? (
+                <img src={lightboxSrc} crossOrigin="anonymous" alt={lightbox.name} className="size-full object-contain" />
+              ) : (
+                <div className="flex flex-col items-center gap-1.5 text-ink-2">
+                  <ImageIcon className="size-6" strokeWidth={1.6} />
+                  <span className="text-caption">图片尚未缓存</span>
+                </div>
+              )}
             </div>
             <div className="flex flex-col gap-1.5 text-ui text-ink-2">
               <p>
@@ -422,17 +444,54 @@ export function AssetDrawer(): React.JSX.Element {
   )
 }
 
-function AssetThumb({ item }: { item: ShootAssetIndexItem }): React.JSX.Element {
-  const [failed, setFailed] = useState(false)
-  useEffect(() => setFailed(false), [item.thumb])
-  if (!item.thumb || failed) {
-    return (
-      <div className="flex size-full flex-col items-center justify-center gap-1.5 bg-well p-3 text-center text-ink-2">
-        <ImageIcon className="size-6" strokeWidth={1.6} />
-        <span className="line-clamp-2 text-caption">{item.name}</span>
-        <span className="text-micro text-ink-3">离线或未加载</span>
-      </div>
+/**
+ * Fetches a thumbnail through main (`shoot:asset-fetch` with `kind: 'thumb'`) only once
+ * its card enters (or nears) the viewport, and renders only the cached `clover://` URL.
+ */
+function CachedAssetThumb({ sourceId, assetId, name }: { sourceId: string; assetId: string; name: string }): React.JSX.Element {
+  const key = thumbKeyOf(sourceId, assetId)
+  const url = useShootStore((state) => state.thumbUrls[key])
+  const failed = useShootStore((state) => Boolean(state.thumbFailed[key]))
+  const markThumbFailed = useShootStore((state) => state.markThumbFailed)
+  const requestThumbs = useShootStore((state) => state.requestThumbs)
+  const box = useRef<HTMLDivElement>(null)
+  const [visible, setVisible] = useState(false)
+
+  useEffect(() => {
+    if (visible) return
+    const el = box.current
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '120px' },
     )
-  }
-  return <img src={item.thumb} alt="" loading="lazy" onError={() => setFailed(true)} className="size-full object-cover" />
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [visible])
+
+  useEffect(() => {
+    if (visible) requestThumbs([{ sourceId, id: assetId }])
+  }, [visible, sourceId, assetId, requestThumbs])
+
+  return (
+    <div ref={box} data-thumb-for={assetId} className="size-full bg-well">
+      {url && !failed ? (
+        <img src={url} crossOrigin="anonymous" alt="" onError={() => markThumbFailed(key)} className="size-full object-cover" />
+      ) : (
+        <div className="flex size-full flex-col items-center justify-center gap-1.5 p-3 text-center text-ink-2">
+          <ImageIcon className="size-6" strokeWidth={1.6} />
+          <span className="line-clamp-2 text-caption">{name}</span>
+          {failed ? <span className="text-micro text-ink-3">离线或未加载</span> : null}
+        </div>
+      )}
+    </div>
+  )
 }

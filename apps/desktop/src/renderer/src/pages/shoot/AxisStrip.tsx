@@ -1,11 +1,11 @@
 import { Dices, Image as ImageIcon, PersonStanding, Plus, Sparkles, Upload, X } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Ipc } from '@shared/channels'
 import { SHOOT_STYLE_PRESETS, randomAppearance, type ShootAxisId } from '@shared/shoot'
 import type { ShootAssetIndexItem } from '@shared/types'
 import { call } from '../../lib/api'
 import { useApp } from '../../store'
-import { assetKeyOf, assetThumbSrc, creditLabel, isSfwItem, poseKeyOf, sourceOfItem } from './assets'
+import { assetKeyOf, assetThumbSrc, creditLabel, isSfwItem, poseKeyOf, sourceOfItem, thumbKeyOf } from './assets'
 import { useShootStore } from './shootStore'
 import { Button, FieldLabel, IconButton, Input, cn, useToast } from '../../components/ui'
 
@@ -32,6 +32,7 @@ interface StripEntry {
 export function AxisStrip({ axis }: { axis: ShootAxisId }): React.JSX.Element {
   const recipe = useShootStore((state) => state.recipe)
   const assetIndex = useShootStore((state) => state.assetIndex)
+  const thumbUrls = useShootStore((state) => state.thumbUrls)
   const addPortrait = useShootStore((state) => state.addPortrait)
   const addOutfit = useShootStore((state) => state.addOutfit)
   const addPose = useShootStore((state) => state.addPose)
@@ -49,13 +50,16 @@ export function AxisStrip({ axis }: { axis: ShootAxisId }): React.JSX.Element {
   const label = AXIS_LABELS[axis]
   const sfwOnly = settings?.shootSfwOnly !== false
 
+  const cachedThumb = (asset: { sourceId: string; assetId?: string }): string | undefined =>
+    asset.assetId ? thumbUrls[thumbKeyOf(asset.sourceId, asset.assetId)] : undefined
+
   const entries: StripEntry[] =
     axis === 'portrait'
       ? recipe.portraits.map((asset) => ({
           key: assetKeyOf(asset),
           name: asset.name || '人像',
           sub: asset.credit ? creditLabel(asset.credit) : asset.sourceId === 'random' ? '文字外观' : '本地导入',
-          thumb: assetThumbSrc(asset),
+          thumb: assetThumbSrc(asset, cachedThumb(asset)),
           kind: 'asset',
           assetId: asset.assetId,
         }))
@@ -64,13 +68,13 @@ export function AxisStrip({ axis }: { axis: ShootAxisId }): React.JSX.Element {
             key: assetKeyOf(asset),
             name: asset.name || '服装',
             sub: asset.credit ? creditLabel(asset.credit) : '本地导入',
-            thumb: assetThumbSrc(asset),
+            thumb: assetThumbSrc(asset, cachedThumb(asset)),
             kind: 'asset',
             assetId: asset.assetId,
           }))
         : axis === 'pose'
           ? recipe.poses.map((pose) => {
-              const imageThumb = pose.asset ? assetThumbSrc(pose.asset) : undefined
+              const imageThumb = pose.asset ? assetThumbSrc(pose.asset, cachedThumb(pose.asset)) : undefined
               return {
                 key: poseKeyOf(pose),
                 name: pose.description || pose.asset?.name || '姿势参考',
@@ -247,6 +251,7 @@ export function AxisStrip({ axis }: { axis: ShootAxisId }): React.JSX.Element {
 
 function Thumb({ entry, icon }: { entry: StripEntry; icon: ReactNode }): React.JSX.Element {
   const [failed, setFailed] = useState(false)
+  useEffect(() => setFailed(false), [entry.thumb])
   return (
     <div className="relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-md bg-well text-ink-2">
       {entry.thumb && !failed ? (

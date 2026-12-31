@@ -17,14 +17,14 @@ const AXIS_STRIP_ALLOW: AuditAllowance[] = [
   },
 ]
 
-/** Give mock index items offline `clover://local` thumbnails so screenshots draw real images without network, and add r18 fixtures. */
+/** Keep index thumbs as origin https URLs so any direct origin `<img>` is caught by specs; add r18 fixtures. */
 function seedShootCatalog(): void {
   // Electron keeps localStorage across page reloads in one app: start every case with a fresh draft recipe.
   localStorage.removeItem('mossstudio.shoot.recipe.v1')
   const mock = window.__mock
   for (const item of mock.state.shootIndex.items) {
-    item.thumb = `clover://local?path=/fixture/shoot/${item.id}-512x512.png`
-    item.full = `clover://local?path=/fixture/shoot/${item.id}-1024x1024.png`
+    item.thumb = `https://assets.shoot.test/portraits/${item.id}-thumb.jpg`
+    item.full = `https://assets.shoot.test/portraits/${item.id}-full.png`
   }
   const source = mock.state.shootIndex.sources[0]!
   mock.state.shootIndex.items.push({
@@ -331,6 +331,32 @@ describe('shoot page', () => {
 
     await root.getByRole('button', { name: '选人像' }).click()
     await drawer.getByRole('button', { name: '选择 人像 01' }).waitFor()
+
+    // Thumbnails load through main's kind:'thumb' channel into clover:// cached URLs, never item.thumb origin URLs.
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => window.__mock.callsTo('shoot:asset-fetch').filter((call) => (call as { kind?: string })?.kind === 'thumb').length,
+        ),
+      )
+      .toBeGreaterThan(0)
+    const thumbCardImg = drawer.locator('[data-asset-card="anhao-portrait-001"] img').first()
+    await thumbCardImg.waitFor()
+    await expect
+      .poll(() =>
+        thumbCardImg.evaluate((el) => {
+          const image = el as HTMLImageElement
+          return image.complete && image.naturalWidth > 0
+        }),
+      )
+      .toBe(true)
+    const directRemoteImgs = await page.evaluate(
+      () =>
+        [...document.querySelectorAll<HTMLImageElement>('dialog img')].filter((img) => /^https?:/i.test(img.getAttribute('src') ?? ''))
+          .length,
+    )
+    expect(directRemoteImgs).toBe(0)
+
     expect(await drawer.locator('[data-asset-card="r18-portrait-sample"]').count()).toBe(0)
     expect(await drawer.getByText('R18 专属人像未过闸').count()).toBe(0)
     expect(await drawer.getByText(/素材来自公开图库并在界面标注作者与许可/).isVisible()).toBe(true)

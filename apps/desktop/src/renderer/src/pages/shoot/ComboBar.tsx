@@ -168,7 +168,7 @@ export function ComboBar({ runner }: { runner: ShootQueueRunner }): React.JSX.El
               }}
             />
           </div>
-          <div className="w-56">
+          <div className="flex w-56 flex-col gap-1">
             <SliderField
               label="参考强度"
               ariaLabel="人物参考强度"
@@ -179,6 +179,7 @@ export function ComboBar({ runner }: { runner: ShootQueueRunner }): React.JSX.El
               format={(value) => strength(value, 'weight')}
               onChange={(portraitStrength) => updateRecipe({ portraitStrength })}
             />
+            <span className="text-caption text-ink-2">低于 100% 减弱参考图，高于 100% 增强（引擎不支持参考强度调节时按默认画）</span>
           </div>
           <div className="min-w-64 flex-1">
             <Field label="补充描述" hint="写进提示词的风格与画面段，可填光线、场景、镜头要求">
