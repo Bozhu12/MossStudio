@@ -1,15 +1,28 @@
 import { integerInRange } from '../../lib/settingsDraft'
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useApp } from '../../store'
-import { Group, Row, Section, Select } from '../../components/ui'
+import { Button, Group, Row, Section, Select } from '../../components/ui'
 import { SwitchRow, TextSetting, useSaveSettings } from './fields'
+import { AgeGate } from '../shoot/AgeGate'
 
 /** 设置 › 功能 › 出片: concurrency, asset cache cap and safe mode. */
 export function ShootSettings(): React.JSX.Element {
   const settings = useApp((state) => state.settings)!
   const save = useSaveSettings()
+  const navigate = useNavigate()
+  const [ageOpen, setAgeOpen] = useState(false)
 
   return (
-    <Section title="出片" description="人像 × 服装 × 姿势 × 画风批量组合出图的运行参数和素材缓存。">
+    <Section
+      title="出片"
+      description="人像 × 服装 × 姿势 × 画风批量组合出图的运行参数和素材缓存。"
+      actions={
+        <Button size="xs" tone="ghost" onClick={() => void navigate('/shoot/credits')}>
+          素材来源与许可
+        </Button>
+      }
+    >
       <Group>
         <SwitchRow
           title="安全模式（只显示 SFW 素材）"
@@ -18,6 +31,7 @@ export function ShootSettings(): React.JSX.Element {
           onChange={(next) => {
             if (next) void save({ shootSfwOnly: true })
             else if (settings.shootAdultConfirmed) void save({ shootSfwOnly: false })
+            else setAgeOpen(true)
           }}
         />
         <Row
@@ -44,6 +58,11 @@ export function ShootSettings(): React.JSX.Element {
           onSave={(shootAssetCacheMb) => save({ shootAssetCacheMb })}
         />
       </Group>
+      <AgeGate
+        open={ageOpen}
+        onClose={() => setAgeOpen(false)}
+        onConfirm={() => useApp.getState().saveSettings({ shootAdultConfirmed: true, shootSfwOnly: false })}
+      />
     </Section>
   )
 }
