@@ -514,7 +514,9 @@ async function reserveRequestSlot(context: JobContext): Promise<void> {
       await context.options.sleep(remaining)
       remaining = context.nextStartAt - context.options.now()
     }
-    context.nextStartAt = context.options.now() + context.intervalMs
+    // Leave a small margin so timer jitter between reserving the slot and the actual
+    // fetch call never makes the measured request-start gap fall below the interval.
+    context.nextStartAt = context.options.now() + context.intervalMs + 5
   } finally {
     release()
   }

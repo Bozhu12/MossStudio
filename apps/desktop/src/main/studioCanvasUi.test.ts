@@ -5,6 +5,7 @@ import { app, ipcMain } from 'electron'
 import { Events, Ipc } from '@shared/channels'
 import type { JobRecord } from '@shared/types'
 import { createAppWindow } from './windows'
+import { accountService } from './services/account/service'
 import { getProject, listProjects, saveProject } from './services/projects'
 import { updateSettings } from './services/settings'
 
@@ -51,6 +52,8 @@ export async function runStudioCanvasUiTests(): Promise<void> {
 
   // Past first-run setup, so the shell shows the Studio instead of /setup.
   updateSettings({ onboardingState: 'completed' })
+  // The account gate opens on the login page until the local owner enters.
+  await accountService.useLocalOwner()
   const win = createAppWindow('studio', false)
   win.webContents.setBackgroundThrottling(false)
   await new Promise<void>((resolve, reject) => {

@@ -9,9 +9,10 @@ import {
 } from '@renderer/pages/settings/sections'
 
 describe('settings sections', () => {
-  it('lists the nine sections in order, 语言模型 between 网络 and 功能, 训练 after 功能', () => {
+  it('lists the ten sections in order, 账号 after 通用, 语言模型 between 网络 and 功能, 训练 after 功能', () => {
     expect(SETTINGS_SECTIONS.map((section) => section.id)).toEqual([
       'general',
+      'account',
       'devices',
       'storage',
       'network',
@@ -31,6 +32,7 @@ describe('settings sections', () => {
 
   it('reads the section from the URL', () => {
     expect(sectionFromPath('/settings/network')).toBe('network')
+    expect(sectionFromPath('/settings/account')).toBe('account')
     expect(sectionFromPath('/settings/Devices')).toBe('devices')
     expect(sectionFromPath('/settings/devices/extra')).toBe('devices')
     expect(sectionFromPath('/settings/training')).toBe('training')

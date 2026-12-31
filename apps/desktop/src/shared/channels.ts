@@ -206,6 +206,21 @@ export const Ipc = {
   trainingChooseStep: 'training:choose-step',
   /** `{ id }`: shows the saved LoRA (or the run folder) in the file manager. */
   trainingReveal: 'training:reveal',
+  /** Email-code login and the admin backend (shared/account.ts). */
+  authStatus: 'account:status',
+  authStart: 'account:start',
+  authVerify: 'account:verify',
+  authLogout: 'account:logout',
+  /** Read-only guide content for the public login screen: → AdminGuideRecord | null. */
+  authGuide: 'account:guide',
+  /** Local-owner login without email verification (owner machines only). */
+  authUseLocal: 'account:use-local',
+  adminUsers: 'admin:users',
+  adminConfig: 'admin:config',
+  adminConfigSave: 'admin:config-save',
+  adminGuide: 'admin:guide',
+  adminGuideSave: 'admin:guide-save',
+  adminGuideUpload: 'admin:guide-upload',
   settingsGet: 'settings:get',
   settingsUpdate: 'settings:update',
   envScan: 'env:scan',

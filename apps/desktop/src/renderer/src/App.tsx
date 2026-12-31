@@ -10,7 +10,7 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { DiagnosticsConsentModal } from './components/feedback/DiagnosticsConsentModal'
 import { ImageLightbox } from './components/common/ImageLightbox'
 import { ModelImportHost } from './components/ModelImport'
-import { ToastProvider, cn, useToast } from './components/ui'
+import { LoadingRow, ToastProvider, cn, useToast } from './components/ui'
 import { ActivityPanel } from './components/shell/ActivityPanel'
 import { GlobalApprovalOverlay } from './pages/studio/assistant/GlobalApprovalOverlay'
 import { installExternalToolBridge } from './lib/agentTools'
@@ -18,6 +18,8 @@ import { Rail } from './components/shell/Rail'
 import { LEGACY_REDIRECTS, routeRoot, visibleRoutes } from './components/shell/routes'
 import { Titlebar } from './components/shell/Titlebar'
 import { LibraryPage } from './pages/Library'
+import { AdminPage } from './pages/Admin'
+import { LoginPage } from './pages/Login'
 import { MangaPage } from './pages/Manga'
 import { ModelsPage } from './pages/Models'
 import { SettingsPage } from './pages/Settings'
@@ -35,6 +37,7 @@ const PAGE_COMPONENTS: Record<string, React.ComponentType> = {
   '/models': ModelsPage,
   '/training': TrainingPage,
   '/shoot': ShootPage,
+  '/admin': AdminPage,
   '/settings': SettingsPage,
 }
 
@@ -139,6 +142,7 @@ function StudioShell(): React.JSX.Element {
   const location = useLocation()
   const navigate = useNavigate()
   const settings = useApp((state) => state.settings)
+  const auth = useApp((state) => state.auth)
   const openActivity = useShell((state) => state.openActivity)
   useWindowIntents()
   useDiagnosticToasts()
@@ -158,8 +162,35 @@ function StudioShell(): React.JSX.Element {
 
   // First run: nothing works until the computer is prepared, so start there.
   useEffect(() => {
-    if (settings?.onboardingState === 'pending' && root !== '/setup') void navigate('/setup', { replace: true })
-  }, [settings?.onboardingState, root, navigate])
+    if (auth?.authenticated && settings?.onboardingState === 'pending' && root !== '/setup') void navigate('/setup', { replace: true })
+  }, [auth?.authenticated, settings?.onboardingState, root, navigate])
+
+  if (!auth) {
+    return (
+      <div className="flex h-full flex-col bg-frame text-ink">
+        <Titlebar monitor={false} />
+        <main className="flex min-h-0 flex-1 items-center justify-center">
+          <LoadingRow label="正在检查登录状态…" />
+        </main>
+      </div>
+    )
+  }
+
+  if (!auth.authenticated) {
+    if (root === '/admin' && auth.isAdmin) {
+      return (
+        <div className="flex h-full flex-col bg-frame text-ink">
+          <Titlebar />
+          <main className="min-h-0 flex-1 overflow-hidden">
+            <ErrorBoundary>
+              <AdminPage />
+            </ErrorBoundary>
+          </main>
+        </div>
+      )
+    }
+    return <LoginPage />
+  }
 
   if (root === '/setup') {
     return (
@@ -176,7 +207,7 @@ function StudioShell(): React.JSX.Element {
   }
 
   const routes = visibleRoutes(settings)
-  const known = root === '/settings' || routes.some((route) => route.to === root)
+  const known = root === '/settings' || (root === '/admin' && auth.isAdmin) || routes.some((route) => route.to === root)
   const active = known ? root : '/studio'
 
   return (
