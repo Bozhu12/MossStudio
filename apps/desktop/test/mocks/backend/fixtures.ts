@@ -112,6 +112,8 @@ export function settingsFixture(patch: Partial<Settings> = {}): Settings {
     shootAdultConfirmed: false,
     shootConcurrency: 2,
     shootAssetCacheMb: 256,
+    shootOfflinePackEnabled: false,
+    shootMirrorLimitMb: 512,
     gbcEnabled: false,
     toolHubEnabled: false,
     externalAgentsEnabled: false,

@@ -119,6 +119,16 @@ export const Ipc = {
   shootAssetIndex: 'shoot:asset-index',
   /** `{ sourceId, assetId, projectId, kind?: 'thumb' | 'full' }` -> ShootAssetFetchResult ({ kind, path, url, width?, height?, cached }); kind defaults to 'thumb'. */
   shootAssetFetch: 'shoot:asset-fetch',
+  /** No input -> ShootMirrorStatus: progress and size of the local CC0 offline pack. */
+  shootMirrorStatus: 'shoot:mirror-status',
+  /** `{ sources?: string[] }` -> ShootMirrorStatus; starts downloading the CC0 offline pack (non-CC0 sources are rejected with E_SHOOT_MIRROR_LICENSE). */
+  shootMirrorStart: 'shoot:mirror-start',
+  /** No input -> ShootMirrorStatus; stops scheduling new files and keeps partial progress for 继续. */
+  shootMirrorPause: 'shoot:mirror-pause',
+  /** No input -> ShootMirrorStatus; aborts the current run and keeps already downloaded files. */
+  shootMirrorCancel: 'shoot:mirror-cancel',
+  /** No input -> ShootMirrorStatus; deletes the whole `<data root>/shoot-mirror` folder. */
+  shootMirrorClear: 'shoot:mirror-clear',
   /** `{ styleId }` -> ShootStyleSampleList (local manifest entries only, resolved to local paths and clover:// URLs). */
   shootStylesList: 'shoot:styles-list',
   /** `{ styleId, imageId }` -> ShootStyleImageReply ({ path, url, width?, height? }) for one local sample image. */

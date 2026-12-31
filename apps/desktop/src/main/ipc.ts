@@ -63,6 +63,7 @@ import { forgetBundle, modelImportState, relocateBundle, resumeModelImport, star
 import { deleteSeries, getSeries, listSeries, saveSeries, writeChapterPages } from './services/manga'
 import { deleteShootBatch, listShootBatches, saveShootBatch } from './services/shoot'
 import { fetchShootAsset, fetchShootAssetCatalog } from './services/shootAssets'
+import { cancelShootMirror, clearShootMirror, getShootMirrorStatus, pauseShootMirror, startShootMirror } from './services/shootMirror'
 import {
   deleteStyleSample,
   getStyleSampleImage,
@@ -1038,6 +1039,16 @@ export function registerIpc(): void {
   handle(Ipc.shootAssetIndex, schemas.shootAssetIndex, (input) => fetchShootAssetCatalog({ force: input.force === true }))
 
   handle(Ipc.shootAssetFetch, schemas.shootAssetFetch, (input) => fetchShootAsset(input))
+
+  handle(Ipc.shootMirrorStatus, null, () => getShootMirrorStatus())
+
+  handle(Ipc.shootMirrorStart, schemas.shootMirrorStart, (input) => startShootMirror(input))
+
+  handle(Ipc.shootMirrorPause, null, () => pauseShootMirror())
+
+  handle(Ipc.shootMirrorCancel, null, () => cancelShootMirror())
+
+  handle(Ipc.shootMirrorClear, null, () => clearShootMirror())
 
   handle(Ipc.shootStylesList, schemas.shootStylesList, ({ styleId }) => listStyleSamples(styleId))
 
