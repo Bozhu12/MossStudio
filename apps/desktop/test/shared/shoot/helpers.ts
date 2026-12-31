@@ -1,4 +1,4 @@
-import type { ShootAssetRef, ShootRecipe } from '@shared/shoot'
+import type { ShootAssetRef, ShootRecipe } from '@shared/shoot/model'
 
 export function asset(id: string, patch: Partial<ShootAssetRef> = {}): ShootAssetRef {
   return {

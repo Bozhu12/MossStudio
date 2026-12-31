@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { EngineFeatures } from '@shared/types'
-import { PORTRAIT_MAX_PIXELS, REFERENCE_MAX_PIXELS, compileShootPrompt } from '@shared/shoot'
-import type { ShootCombo } from '@shared/shoot'
+import type { ShootCombo } from '@shared/shoot/model'
+import { PORTRAIT_MAX_PIXELS, REFERENCE_MAX_PIXELS, compileShootPrompt } from '@shared/shoot/prompt'
 import { asset } from './helpers'
 
 const features = (patch: Partial<EngineFeatures> = {}): EngineFeatures => ({
