@@ -29,6 +29,7 @@ Developer documentation for MossStudio: an Electron + React + TypeScript desktop
 | The Studio assistant: tools, cards, 自主 and 审批 modes | [reference/studio-assistant.md](reference/studio-assistant.md) |
 | External Agents (外部 Agent): the MCP server, capability registry, approvals, connecting Codex and Claude Code, the 协同 panel | [reference/external-agents.md](reference/external-agents.md) |
 | 漫画: series, 人物卡, storyboard by language model, page frames and 抽卡, drawing queue and review, lettering, export | [reference/manga.md](reference/manga.md), test report [records/2026-11-12-manga-test-report.md](records/2026-11-12-manga-test-report.md), review fixes [records/2026-11-12-manga-review-fixes.md](records/2026-11-12-manga-review-fixes.md), character consistency [records/2026-11-13-manga-consistency.md](records/2026-11-13-manga-consistency.md) |
+| 快速出片: four-axis combinations, batch queue, asset sources and licences, safe mode | [reference/shoot.md](reference/shoot.md) |
 | Why the Studio is a node board, and what it refuses to be | [explanation/studio-design.md](explanation/studio-design.md) |
 | Engines and GPUs: CUDA packages, 兼容模式 (Vulkan), AMD 原生 (HIP), tiers, remote hosts, Worker hosts | [reference/engines.md](reference/engines.md) |
 | Models: catalog, bundles, component files, directories, LoRA and their trigger words | [reference/models.md](reference/models.md) |
@@ -61,7 +62,6 @@ Decisions are ADRs in [decisions/](decisions/README.md), one per choice, never e
 | Moss Bot unified notebook mode powered by omp RPC | [0018](decisions/0018-moss-bot-mode.md) |
 | 快速出片 on its own rail page as flat batches without `canvasId` | [0019](decisions/0019-shoot-page-and-flat-batches.md), amends [0011](decisions/0011-rail-navigation-and-node-board.md) |
 | Shared batch retry policy, frozen task snapshots and renderer-driven queue | [0020](decisions/0020-batch-policy-and-task-snapshots.md) |
-| Remote 出片 asset index and read-only runtime cache pipeline | [0021](decisions/0021-remote-asset-index-and-read-only-cache.md) |
 | Pose inputs in two phases: reference + text first, control adapters later | [0022](decisions/0022-pose-control-phasing.md) |
 
 ## Records and history
