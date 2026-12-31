@@ -126,7 +126,22 @@ export function LoginPage(): React.JSX.Element {
               ) : null}
             </div>
           ) : null}
-          {auth?.configError ? <Notice tone="warn">{auth.configError}</Notice> : null}
+          {auth?.configError ? (
+            auth.isAdmin ? (
+              <Notice
+                tone="warn"
+                action={
+                  <Button size="xs" tone="secondary" onClick={() => navigate('/admin?tab=config')}>
+                    去配置
+                  </Button>
+                }
+              >
+                {auth.configError}
+              </Notice>
+            ) : (
+              <Notice tone="warn">登录暂不可用，请联系管理员</Notice>
+            )
+          ) : null}
           {error ? <Notice tone="danger">{error}</Notice> : null}
 
           {stage === 'email' ? (

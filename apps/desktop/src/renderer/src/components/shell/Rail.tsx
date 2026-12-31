@@ -1,4 +1,4 @@
-import { Activity, ShieldCheck, SlidersHorizontal } from 'lucide-react'
+import { Activity, ShieldCheck, SlidersHorizontal, User } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useShell } from '../../lib/shell'
 import { useApp } from '../../store'
@@ -46,7 +46,8 @@ function RailButton({
 /** The left rail: work first, then the two system destinations at the bottom. */
 export function Rail({ current, onNavigate }: { current: string; onNavigate: (route: string) => void }): React.JSX.Element {
   const settings = useApp((state) => state.settings)
-  const isAdmin = useApp((state) => state.auth?.isAdmin === true)
+  const auth = useApp((state) => state.auth)
+  const isAdmin = auth?.isAdmin === true
   const unread = useApp((state) => state.notifications.some((item) => !item.read))
   const problems = useApp((state) => state.diagnostics.some((item) => item.severity === 'error'))
   const activityOpen = useShell((state) => state.activityOpen)
@@ -99,6 +100,18 @@ export function Rail({ current, onNavigate }: { current: string; onNavigate: (ro
           <ShieldCheck className="size-5" strokeWidth={1.6} aria-hidden="true" />
         </RailButton>
       ) : null}
+      <RailButton
+        data-route="/settings/account"
+        label="账号"
+        description={auth?.email ?? (auth?.owner ? '本机模式（免登录）' : '当前账号')}
+        active={false}
+        onClick={() => {
+          closeActivity()
+          onNavigate('/settings/account')
+        }}
+      >
+        <User className="size-5" strokeWidth={1.6} aria-hidden="true" />
+      </RailButton>
       <RailButton
         data-route="/settings"
         label="设置"

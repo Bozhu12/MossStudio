@@ -162,7 +162,7 @@ export class AccountService {
   private sessionFor(db: AccountDatabase, email: string, machine: string, projectId: string): AuthSession {
     const config = parseRuntimeConfig(db.listConfig())
     const owner = db.isOwner()
-    const isAdmin = owner || config.adminEmails.includes(normalizeEmail(email))
+    const isAdmin = config.adminEmails.includes(normalizeEmail(email))
     return { authenticated: true, email, isAdmin, owner, projectId, machineCode: machine, configError: null }
   }
 
@@ -277,9 +277,9 @@ export class AccountService {
     })
   }
 
-  /** Local owner (owner flag) or a logged-in account listed in admin.emails. */
+  /** Admin access is the local no-login session or a signed-in email in admin.emails; owner alone does not grant it. */
   private assertAdmin(db: AccountDatabase): void {
-    if (db.isOwner()) return
+    if (db.meta(SESSION_KEYS.local) === '1') return
     const email = db.meta(SESSION_KEYS.email)
     const sessionMachine = db.meta(SESSION_KEYS.machine)
     if (!email || sessionMachine !== this.machine()) throw codedError('E_FORBIDDEN', '请先以管理员邮箱登录')

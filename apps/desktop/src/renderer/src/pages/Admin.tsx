@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Plus, RefreshCw } from 'lucide-react'
 import { Ipc } from '@shared/channels'
 import type { AdminConfigEntry, AdminGuideRecord, AdminUserRow } from '@shared/account'
@@ -206,7 +206,7 @@ function ConfigTab(): React.JSX.Element {
                     size="sm"
                     tone="secondary"
                     aria-label={`保存 ${entry.key}`}
-                    disabled={saving === entry.key || (entry.sensitive && !value)}
+                    disabled={saving === entry.key}
                     onClick={() => void save(entry)}
                   >
                     {saving === entry.key ? '正在保存…' : '保存'}
@@ -337,6 +337,9 @@ function GuideTab(): React.JSX.Element {
         </Notice>
       ) : null}
       {!records && !error ? <LoadingRow label="正在读取引导内容…" /> : null}
+      {records && records.length === 0 ? (
+        <EmptyState size="section" title="还没有引导内容" description="点「新建一条」添加面向用户的引导内容与引导图。" />
+      ) : null}
       {records && records.length > 0 ? (
         <Group>
           {records.map((record) => (
@@ -412,7 +415,9 @@ function GuideTab(): React.JSX.Element {
 
 /** 管理: admin-only backend page. Users and usage, system config, guide content. */
 export function AdminPage(): React.JSX.Element {
-  const [tab, setTab] = useState<AdminTab>('users')
+  const location = useLocation()
+  const requested = new URLSearchParams(location.search).get('tab')
+  const [tab, setTab] = useState<AdminTab>(requested === 'config' || requested === 'guide' ? requested : 'users')
   const auth = useApp((state) => state.auth)
   const navigate = useNavigate()
   return (
@@ -421,11 +426,9 @@ export function AdminPage(): React.JSX.Element {
         title="管理"
         description="管理员后台：用户清单与用量、系统配置、引导内容。这里只看清单与用量，不展示用户生成的图片。"
         actions={
-          auth && !auth.authenticated ? (
-            <Button size="sm" tone="secondary" onClick={() => navigate('/studio')}>
-              返回登录
-            </Button>
-          ) : undefined
+          <Button size="sm" tone="secondary" onClick={() => navigate('/studio')}>
+            {auth && !auth.authenticated ? '返回登录' : '返回工作台'}
+          </Button>
         }
       />
       <Tabs

@@ -34,7 +34,7 @@ export function AccountSection(): React.JSX.Element {
       <Section title="账号" description="当前登录的账号。退出后会回到登录页，可以换一个邮箱登录。">
         <Group>
           <Row title="当前账号" description={<span data-account-email>{label}</span>}>
-            <Button tone="secondary" data-account-logout disabled={leaving} onClick={() => void logout()}>
+            <Button tone="secondary" data-account-logout disabled={leaving || !auth?.authenticated} onClick={() => void logout()}>
               {leaving ? '正在退出…' : '退出登录'}
             </Button>
           </Row>
