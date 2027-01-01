@@ -216,6 +216,11 @@ export const Ipc = {
   /** Local-owner login without email verification (owner machines only). */
   authUseLocal: 'account:use-local',
   adminUsers: 'admin:users',
+  adminUserStatus: 'admin:user-status',
+  adminAllowed: 'admin:allowed',
+  adminAllowedAdd: 'admin:allowed-add',
+  adminAllowedUpdate: 'admin:allowed-update',
+  adminAllowedDelete: 'admin:allowed-delete',
   adminConfig: 'admin:config',
   adminConfigSave: 'admin:config-save',
   adminGuide: 'admin:guide',

@@ -117,6 +117,98 @@ describe('account login and admin', () => {
     await expect.poll(() => page.getByRole('heading', { name: '登录 MossStudio' }).isVisible()).toBe(true)
   })
 
+  it('refuses an unlisted email at the code request and lets listed emails continue', async () => {
+    const page = await app.open({ scenario: 'signedOut', route: '/studio', theme: 'light', defer: true })
+    await page.evaluate(() => {
+      window.__mock.state.account.allowed = [
+        {
+          recordId: 'ok@example.com',
+          email: 'ok@example.com',
+          note: '同事',
+          enabled: true,
+          statusLabel: '已授权',
+          loggedIn: false,
+          createdAt: '2026-12-31T00:00:00.000Z',
+          updatedAt: '2026-12-31T00:00:00.000Z',
+        },
+      ]
+    })
+    await app.start()
+    await expect.poll(() => page.getByRole('heading', { name: '登录 MossStudio' }).isVisible()).toBe(true)
+
+    await page.getByLabel('邮箱').fill('stranger@example.com')
+    await page.getByRole('button', { name: '发送验证码' }).click()
+    await expect.poll(() => page.getByText('该邮箱未获授权，请联系管理员').isVisible()).toBe(true)
+    expect(await app.calls('account:start')).toEqual([{ email: 'stranger@example.com' }])
+
+    await page.getByLabel('邮箱').fill('ok@example.com')
+    await page.getByRole('button', { name: '发送验证码' }).click()
+    await expect.poll(() => page.getByText(/验证码已发送到 ok@example.com/).isVisible()).toBe(true)
+  })
+
+  it('manages allowed emails and disables or enables users from the admin users tab', async () => {
+    const page = await app.open({ scenario: 'ready', route: '/admin', theme: 'light' })
+    await expect.poll(() => page.getByRole('heading', { name: '管理' }).isVisible()).toBe(true)
+
+    await expect.poll(() => page.getByText('还没有授权邮箱').isVisible()).toBe(true)
+    expect(await page.getByText(/名单为空时不限制登录/).isVisible()).toBe(true)
+
+    await page.getByLabel('授权邮箱').fill('alice@example.com\nalice@example.com, bob@example.com')
+    await page.getByLabel('授权备注').fill('团队')
+    await page.getByRole('button', { name: '添加授权' }).click()
+    await expect.poll(() => page.evaluate(() => (window.__mock.state.account as MockAccountState).allowed.length)).toBe(2)
+    expect(await page.evaluate(() => (window.__mock.state.account as MockAccountState).allowed.map((row) => row.email))).toEqual([
+      'alice@example.com',
+      'bob@example.com',
+    ])
+    expect(await page.getByText('alice@example.com').isVisible()).toBe(true)
+    expect(await page.getByText('bob@example.com').isVisible()).toBe(true)
+    await app.screenshot('admin-allowed-light')
+
+    await page.getByRole('textbox', { name: 'alice@example.com 的备注' }).fill('小王')
+    await page.getByRole('button', { name: '保存 alice@example.com 的备注' }).click()
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window.__mock.state.account as MockAccountState).allowed.find((row) => row.email === 'alice@example.com')?.note,
+        ),
+      )
+      .toBe('小王')
+
+    await page.getByRole('button', { name: '停用授权 alice@example.com' }).click()
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window.__mock.state.account as MockAccountState).allowed.find((row) => row.email === 'alice@example.com')?.enabled,
+        ),
+      )
+      .toBe(false)
+    expect(await page.getByRole('button', { name: '启用授权 alice@example.com' }).isVisible()).toBe(true)
+
+    await page.getByRole('button', { name: '删除授权 bob@example.com' }).click()
+    await page.getByRole('button', { name: '删除', exact: true }).click()
+    await expect.poll(() => page.evaluate(() => (window.__mock.state.account as MockAccountState).allowed.length)).toBe(1)
+    await expect.poll(() => page.getByRole('button', { name: '删除授权 bob@example.com' }).count()).toBe(0)
+
+    await page.getByRole('button', { name: '停用用户 friend@example.com' }).click()
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window.__mock.state.account as MockAccountState).users.find((user) => user.email === 'friend@example.com')?.status,
+        ),
+      )
+      .toBe('disabled')
+    expect(await page.getByRole('button', { name: '启用用户 friend@example.com' }).isVisible()).toBe(true)
+    await page.getByRole('button', { name: '启用用户 friend@example.com' }).click()
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window.__mock.state.account as MockAccountState).users.find((user) => user.email === 'friend@example.com')?.status,
+        ),
+      )
+      .toBe('active')
+  })
+
   it('shows users, edits masked config and edits guide content with its local image', async () => {
     const page = await app.open({ scenario: 'ready', route: '/admin', theme: 'light' })
     await expect.poll(() => page.getByRole('heading', { name: '管理' }).isVisible()).toBe(true)

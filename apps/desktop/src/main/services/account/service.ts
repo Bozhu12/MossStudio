@@ -7,16 +7,24 @@ import { readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   ACCOUNT_STATUS_LABEL,
+  allowedRejectionMessage,
+  decideAllowedAccess,
   emptyAuthSession,
   isValidEmail,
   isSensitiveConfigKey,
   normalizeEmail,
+  parseEmailList,
+  type AdminAllowedAddInput,
+  type AdminAllowedDeleteInput,
+  type AdminAllowedRow,
+  type AdminAllowedUpdateInput,
   type AdminConfigEntry,
   type AdminConfigSaveInput,
   type AdminGuideRecord,
   type AdminGuideSaveInput,
   type AdminGuideUploadInput,
   type AdminUserRow,
+  type AdminUserStatusInput,
   type AuthSession,
   type AuthStartResult,
   type AuthVerifyInput,
@@ -26,7 +34,7 @@ import { codedError } from '../../lib/codedError'
 import { paths } from '../../lib/paths'
 import { VerificationCodeStore, type CodeStoreOptions } from './codes'
 import { missingSmtpKeys, maskConfigEntries, parseRuntimeConfig, requireSmtpConfig, type SmtpSettings } from './config'
-import { openAccountDb, type AccountDatabase, type GuideRecord, type UserRecord } from './db'
+import { openAccountDb, type AccountDatabase, type AllowedUserRecord, type GuideRecord, type UserRecord } from './db'
 import { copyGuideImage } from './guide'
 import { machineCode as computeMachineCode } from './machine'
 import { sendVerificationMail } from './smtp'
@@ -204,10 +212,19 @@ export class AccountService {
     })
   }
 
+  /** The whitelist gate shared by code request and code login; no mail is sent when it refuses. */
+  private assertAllowed(db: AccountDatabase, email: string): void {
+    const access = decideAllowedAccess(db.listAllowedUsers(), email)
+    if (access === 'not_allowed' || access === 'disabled') throw codedError('E_ACCOUNT_NOT_ALLOWED', allowedRejectionMessage(access))
+  }
+
   async startLogin(input: { email: string }): Promise<AuthStartResult> {
     const email = normalizeEmail(input.email)
     if (!isValidEmail(email)) throw codedError('E_ACCOUNT_INPUT', '请输入有效的邮箱地址')
     const prepared = this.withDb((db) => {
+      // The whitelist refuses before SMTP config and before any mail is issued,
+      // so an unapproved address gets 该邮箱未获授权 even when mail is not set up.
+      this.assertAllowed(db, email)
       const config = parseRuntimeConfig(db.listConfig())
       const smtp = requireSmtpConfig(config)
       const user = db.findUser(email)
@@ -239,6 +256,8 @@ export class AccountService {
     if (!checked.ok) throw codedError('E_CODE', CODE_MESSAGES[checked.reason] ?? '验证码不正确')
     return this.withDb((db) => {
       const machine = this.machine()
+      // Re-check on login: the list may have changed after the code was sent.
+      this.assertAllowed(db, email)
       const user = db.ensureUser(email, this.now())
       if (user.status === 'disabled') throw codedError('E_ACCOUNT_DISABLED', '该邮箱已被禁用，请联系管理员')
       const ensured = ensureUserProject(email, user.projectId || undefined)
@@ -315,6 +334,80 @@ export class AccountService {
       lastLogin: user.lastLogin === null ? null : new Date(user.lastLogin).toISOString(),
       usage,
     }
+  }
+
+  private toAllowedRow(entry: AllowedUserRecord, loggedIn: Set<string>): AdminAllowedRow {
+    return {
+      recordId: entry.email,
+      email: entry.email,
+      note: entry.note,
+      enabled: entry.enabled,
+      statusLabel: entry.enabled ? '已授权' : '已停用',
+      loggedIn: loggedIn.has(entry.email),
+      createdAt: new Date(entry.createdAt).toISOString(),
+      updatedAt: new Date(entry.updatedAt).toISOString(),
+    }
+  }
+
+  private allowedRows(db: AccountDatabase): AdminAllowedRow[] {
+    const loggedIn = new Set(
+      db
+        .listUsers()
+        .filter((user) => user.lastLogin !== null)
+        .map((user) => user.email),
+    )
+    return db.listAllowedUsers().map((entry) => this.toAllowedRow(entry, loggedIn))
+  }
+
+  async adminListAllowed(): Promise<AdminAllowedRow[]> {
+    return this.withDb((db) => {
+      this.assertAdmin(db)
+      return this.allowedRows(db)
+    })
+  }
+
+  async adminAddAllowed(input: AdminAllowedAddInput): Promise<AdminAllowedRow[]> {
+    return this.withDb((db) => {
+      this.assertAdmin(db)
+      const { valid, invalid } = parseEmailList(input.text)
+      if (invalid.length) throw codedError('E_ACCOUNT_INPUT', `邮箱格式不正确：${invalid.join('、')}`)
+      if (!valid.length) throw codedError('E_ACCOUNT_INPUT', '请输入至少一个邮箱地址')
+      const note = input.note?.trim() || undefined
+      for (const email of valid) db.saveAllowedUser(email, { note, enabled: input.enabled }, this.now())
+      return this.allowedRows(db)
+    })
+  }
+
+  async adminUpdateAllowed(input: AdminAllowedUpdateInput): Promise<AdminAllowedRow[]> {
+    return this.withDb((db) => {
+      this.assertAdmin(db)
+      const email = normalizeEmail(input.email)
+      if (!db.findAllowedUser(email)) throw codedError('E_ACCOUNT_NOT_FOUND', '授权邮箱不存在')
+      db.saveAllowedUser(email, { note: input.note, enabled: input.enabled }, this.now())
+      return this.allowedRows(db)
+    })
+  }
+
+  async adminDeleteAllowed(input: AdminAllowedDeleteInput): Promise<AdminAllowedRow[]> {
+    return this.withDb((db) => {
+      this.assertAdmin(db)
+      if (!db.deleteAllowedUser(input.email)) throw codedError('E_ACCOUNT_NOT_FOUND', '授权邮箱不存在')
+      return this.allowedRows(db)
+    })
+  }
+
+  async adminSetUserStatus(input: AdminUserStatusInput): Promise<AdminUserRow> {
+    return this.withDb((db) => {
+      this.assertAdmin(db)
+      const email = normalizeEmail(input.email)
+      const user = db.findUser(email)
+      if (!user) throw codedError('E_ACCOUNT_NOT_FOUND', '用户不存在')
+      if (input.status === 'disabled' && db.meta(SESSION_KEYS.email) === email) {
+        throw codedError('E_FORBIDDEN', '不能停用当前登录的账号')
+      }
+      db.updateUser(email, { status: input.status })
+      return this.toAdminRow(db.findUser(email)!)
+    })
   }
 
   async adminGetConfig(): Promise<AdminConfigEntry[]> {

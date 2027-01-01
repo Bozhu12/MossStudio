@@ -1,6 +1,6 @@
 ---
 status: current
-last-verified: 2026-11-08 (c3dc0ee)
+last-verified: 2027-01-01
 code: apps/desktop/src/backend/index.ts, apps/desktop/src/main/services/backend.ts, apps/desktop/src/main/services/engineJobStart.ts, apps/desktop/src/main/services/projects.ts, apps/desktop/src/main/services/studioAssets.ts, apps/desktop/src/shared/types.ts, apps/desktop/src/shared/backend.ts, apps/desktop/src/renderer/src/web/main.tsx
 ---
 
@@ -23,7 +23,7 @@ The backend holds no state. Every API request becomes one `rpc(method, params)` 
 
 Requests must carry the token as `Authorization: Bearer <token>` or `?token=<token>`. `/health` and the static files are the only exceptions; everything else answers `401 { "error": "unauthorized" }` without it. Responses carry `Access-Control-Allow-Origin: *`. A JSON body is limited to 2,000,000 characters; a picture or mask upload to 80 MB (`MAX_UPLOAD_BYTES`).
 
-Errors are `{ "error": string, "code"?: string }`. `code` is the `E_*` code main raised (`main/lib/codedError.ts`). `E_INPUT*`, `E_IMAGE*`, `E_NOT_SUPPORTED` and `E_GPU_TOO_SMALL` (the chosen GPU is too small for the model and has no engine) answer 400; any other failure 500; an unknown route 404.
+Errors are `{ "error": string, "code"?: string }`. `code` is the `E_*` code main raised (`main/lib/codedError.ts`). `E_INPUT*`, `E_IMAGE*`, `E_NOT_SUPPORTED`, `E_GPU_TOO_SMALL`, `E_ACCOUNT*` and `E_CODE` answer 400; `E_FORBIDDEN` answers 403; any other failure 500; an unknown route 404.
 
 Three clients use it:
 
@@ -55,6 +55,19 @@ Every route the backend serves at c3dc0ee, in `handleRequest` order:
 | `POST /api/engine-jobs` | yes | `startEngineJob` → `engineJobStart.startRequestedEngineJob` | `JobRecord` (section 3) |
 | `POST /api/jobs/<id>/cancel` | yes | `cancelJob` → `supervisor.cancelJob` | The cancelled `JobRecord`, or `null` for an unknown id |
 | `GET /api/gallery/file?path=` | yes | `galleryFile` → `gallery.readGalleryFile` | The picture bytes with their MIME type |
+| `GET /api/account/status` | yes | `accountStatus` → `accountService.status` | `AuthSession` |
+| `POST /api/account/start` | yes | `accountStart` → `accountService.startLogin` | `AuthStartResult`; an unlisted email answers 400 `E_ACCOUNT_NOT_ALLOWED` before any mail is sent |
+| `POST /api/account/verify` | yes | `accountVerify` → `accountService.verifyLogin` | `AuthSession` |
+| `POST /api/account/logout` | yes | `accountLogout` → `accountService.logout` | `true` |
+| `GET /api/account/guide` | yes | `accountGuide` → `accountService.latestGuide` | `AdminGuideRecord \| null` |
+| `GET /api/admin/users` | yes | `adminUsers` → `accountService.adminListUsers` | `AdminUserRow[]` |
+| `POST /api/admin/users/status` | yes | `adminUserStatus` → `accountService.adminSetUserStatus` | Updated `AdminUserRow` |
+| `GET /api/admin/allowed` | yes | `adminAllowed` → `accountService.adminListAllowed` | `AdminAllowedRow[]` |
+| `POST /api/admin/allowed` | yes | `adminAllowedAdd` → `accountService.adminAddAllowed` | `AdminAllowedRow[]`; body `{ text, note?, enabled? }` |
+| `POST /api/admin/allowed/update` | yes | `adminAllowedUpdate` → `accountService.adminUpdateAllowed` | `AdminAllowedRow[]`; body `{ email, note?, enabled? }` |
+| `POST /api/admin/allowed/delete` | yes | `adminAllowedDelete` → `accountService.adminDeleteAllowed` | `AdminAllowedRow[]`; body `{ email }` |
+
+The account and admin routes back the LAN page's 账号与管理 tab; they call the same `AccountService` as the desktop IPC channels, so `assertAdmin` applies the same administrator rules. `E_FORBIDDEN` answers 403; `E_ACCOUNT*` and `E_CODE` answer 400 like the other client-fixable errors.
 
 `import-image` and `save-mask` exist for the LAN page, which has picture bytes and no local path; the desktop Studio imports through IPC (`studioAssets.importImageFile`). Both store the file in the project's `assets/` folder (section 5).
 
