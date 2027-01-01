@@ -27,7 +27,8 @@ export function clampShootStrength(value: number | undefined): number {
 
 const BUNDLE_STORAGE_KEY = 'mossstudio.modelBundleId'
 
-function readPreferredBundle(): string | null {
+/** The model bundle chosen in 模型页 (localStorage), or null for resolveBundle's default. */
+export function preferredBundleId(): string | null {
   try {
     return localStorage.getItem(BUNDLE_STORAGE_KEY)
   } catch {
@@ -54,7 +55,7 @@ export function taskRequest(
   const choice = resolveBundle(
     catalog,
     undefined,
-    options.preferredBundleId === undefined ? readPreferredBundle() : options.preferredBundleId,
+    options.preferredBundleId === undefined ? preferredBundleId() : options.preferredBundleId,
   )
   if (!choice.bundle) {
     const message = choice.unavailable ? '所选模型已不在模型库里，请到模型页选择' : '还没有可用的模型，请先到模型页下载'
