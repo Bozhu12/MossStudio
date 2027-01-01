@@ -264,6 +264,29 @@ describe('account login and admin', () => {
     await page.getByRole('button', { name: '展开引导内容' }).click()
     await expect.poll(() => page.getByLabel('标题').inputValue()).toBe('登录与首次出片引导')
     expect(await page.getByRole('switch', { name: '启用引导内容' }).getAttribute('aria-checked')).toBe('false')
+
+    // The hidden restore section still edits, creates and uploads guide pictures.
+    await page.getByLabel('标题').fill('新引导标题')
+    await page.getByRole('button', { name: '保存', exact: true }).click()
+    await expect.poll(() => app.calls('admin:guide-save').then((calls) => calls.length)).toBe(1)
+    expect(await page.evaluate(() => (window.__mock.state.account as MockAccountState).guide[0]?.title)).toBe('新引导标题')
+
+    await page.getByRole('button', { name: '新建一条' }).click()
+    await page.getByLabel('标题').fill('第二条引导')
+    await page.getByLabel('说明').fill('照着做就行')
+    await page.getByRole('button', { name: '保存', exact: true }).click()
+    await expect.poll(() => page.evaluate(() => (window.__mock.state.account as MockAccountState).guide.length)).toBe(2)
+    expect(await page.evaluate(() => (window.__mock.state.account as MockAccountState).guide[1]?.title)).toBe('第二条引导')
+
+    await page.evaluate(() => {
+      window.__mock.handle('dialog:pick', () => '/fixtures/guide.png')
+    })
+    await page.getByRole('button', { name: '上传引导图' }).click()
+    await expect.poll(() => app.calls('admin:guide-upload').then((calls) => calls.length)).toBe(1)
+    expect(await page.evaluate(() => (window.__mock.state.account as MockAccountState).guide[1]?.imagePath)).toBeTruthy()
+    await expect.poll(() => page.getByText('已有引导图，重新上传会替换').isVisible()).toBe(true)
+    await expect.poll(() => page.getByAltText('引导图预览').isVisible()).toBe(true)
+
     await app.screenshot('admin-guide-restore-light')
     await page.getByRole('button', { name: '收起引导内容' }).click()
     expect(await page.getByLabel('标题').count()).toBe(0)

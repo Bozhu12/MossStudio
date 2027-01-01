@@ -45,7 +45,6 @@ The allowlist is the gate in front of email-code login (`decideAllowedAccess` in
 - **Non-empty list: only listed and enabled emails.** An email not in the list is refused at 发送验证码 with 该邮箱未获授权，请联系管理员; the check runs before SMTP config and before any code is issued, so no mail is sent. A listed email whose entry is paused is refused with 该邮箱的授权已停用，请联系管理员. The same check runs again in `verifyLogin`, so changing the list after a code was sent still takes effect.
 - **Disabled accounts** (`users.status = disabled`) are refused at both code request and login with 该邮箱已被禁用，请联系管理员, independently of the list.
 - **本机使用（免登录） is unaffected** by the allowlist: the owner's local no-login entry never checks `allowed_users`.
-- The LAN web page's access code is the owner-local mode, not an account login; account administration (SMTP config, allowlist, user status) stays on the desktop 管理 page, and the web bridge refuses `/api/admin/*` and `/api/account/start|verify|logout`.
 
 ## Sending mail
 
@@ -62,4 +61,3 @@ All account state is the `account/` folder (database plus guide images). Back it
 - Codes live in memory, so a code is lost when the app restarts.
 - The authorization code sits in the local database file in plain text; protect the data root accordingly.
 - There is no 发送测试邮件 button in 管理 › 系统配置; verify the SMTP setup by sending a real login code.
-- LAN web clients use the access code in owner-local mode; account management, SMTP configuration, the allowlist and guide editing remain on the desktop 管理 page.
