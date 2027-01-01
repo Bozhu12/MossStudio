@@ -7,6 +7,7 @@ import type { BackendInfo, WebAccessInfo } from '@shared/backend'
 import { onEmit } from '../lib/events'
 import { activeJobInputPaths, cancelJob, getJob, listJobs } from './supervisor'
 import { errorCode } from '../lib/codedError'
+import { accountService } from './account/service'
 import { startRequestedEngineJob } from './engineJobStart'
 import { importImageBytes, pruneProjectMasks, saveMask } from './studioAssets'
 import { getCatalog } from './models'
@@ -70,6 +71,28 @@ function handleRpc(message: Record<string, unknown>): void {
         respond(await listGallery(getSettings(), params as never))
       } else if (method === 'galleryFile') {
         respond(await readGalleryFile(String(params['path'] ?? '')))
+      } else if (method === 'accountStatus') {
+        respond(await accountService.status())
+      } else if (method === 'accountStart') {
+        respond(await accountService.startLogin({ email: String(params['email'] ?? '') }))
+      } else if (method === 'accountVerify') {
+        respond(await accountService.verifyLogin({ email: String(params['email'] ?? ''), code: String(params['code'] ?? '') }))
+      } else if (method === 'accountLogout') {
+        respond(await accountService.logout())
+      } else if (method === 'accountGuide') {
+        respond(await accountService.latestGuide())
+      } else if (method === 'adminUsers') {
+        respond(await accountService.adminListUsers())
+      } else if (method === 'adminUserStatus') {
+        respond(await accountService.adminSetUserStatus(params as never))
+      } else if (method === 'adminAllowed') {
+        respond(await accountService.adminListAllowed())
+      } else if (method === 'adminAllowedAdd') {
+        respond(await accountService.adminAddAllowed(params as never))
+      } else if (method === 'adminAllowedUpdate') {
+        respond(await accountService.adminUpdateAllowed(params as never))
+      } else if (method === 'adminAllowedDelete') {
+        respond(await accountService.adminDeleteAllowed(params as never))
       } else {
         respond(null, `unknown backend method: ${method}`)
       }

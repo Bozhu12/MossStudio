@@ -1,22 +1,22 @@
 ---
 status: current
-last-verified: 2026-12-31 (d697325)
-code: apps/desktop/src/main/services/account/, apps/desktop/src/shared/account.ts, apps/desktop/src/main/ipc.ts, apps/desktop/src/renderer/src/pages/Login.tsx, apps/desktop/src/renderer/src/pages/Admin.tsx, apps/desktop/src/renderer/src/App.tsx, apps/desktop/src/renderer/src/pages/settings/AccountSection.tsx, apps/desktop/src/renderer/src/components/shell/Rail.tsx
+last-verified: 2027-01-01
+code: apps/desktop/src/main/services/account/, apps/desktop/src/shared/account.ts, apps/desktop/src/main/ipc.ts, apps/desktop/src/renderer/src/pages/Login.tsx, apps/desktop/src/renderer/src/pages/Admin.tsx, apps/desktop/src/renderer/src/App.tsx, apps/desktop/src/renderer/src/pages/settings/AccountSection.tsx, apps/desktop/src/renderer/src/components/shell/Rail.tsx, apps/desktop/src/renderer/src/web/main.tsx
 ---
 
 # Accounts (账号)
 
-Accounts are local to one machine: the account system keeps users, the login session and the system config in a single SQLite database under the data root, signs people in with an emailed verification code, and gives every activated account its own project. The machine's owner is the default administrator, can enter without logging in, and manages users, config and guide content on the 管理 page. No Feishu, cloud database or central service is involved.
+Accounts are local to one machine: the account system keeps users, the login session, the admin's allowed-email list and the system config in a single SQLite database under the data root, signs people in with an emailed verification code, and gives every activated account its own project. The machine's owner is the default administrator, can enter without logging in, and manages users, allowed emails, config and guide content on the 管理 page. No Feishu, cloud database or central service is involved.
 
 ## Where the data lives
 
 | Thing | Location |
 | --- | --- |
-| Account database | `<data root>/account/account.db`, opened through Node's built-in `node:sqlite` (`DatabaseSync`); tables `account_meta`, `users`, `config`, `guide` |
+| Account database | `<data root>/account/account.db`, opened through Node's built-in `node:sqlite` (`DatabaseSync`); tables `account_meta` (including `schema.version`), `users`, `allowed_users`, `config`, `guide` |
 | Guide images | `<data root>/account/guide/` (PNG, JPG or WEBP, at most 10 MB each) |
 | User projects | `<data root>/projects/<projectId>/` |
 
-`<data root>` is the app data folder, the one that holds `settings.json` (`paths.root()` in `apps/desktop/src/main/lib/paths.ts`). The database is created on first use and seeded: `account_meta.owner = 1` makes the person who runs this install the owner, and the `config` table starts with QQ Mail SMTP defaults whose values are placeholders (待填写).
+`<data root>` is the app data folder, the one that holds `settings.json` (`paths.root()` in `apps/desktop/src/main/lib/paths.ts`). The database is created on first use and seeded: `account_meta.owner = 1` makes the person who runs this install the owner, and the `config` table starts with QQ Mail SMTP defaults whose values are placeholders (待填写). Schema changes are versioned through `account_meta['schema.version']` (`migrate()` in `db.ts`): version 1 is the original four tables, version 2 adds `allowed_users`; opening an older database upgrades it in place and keeps every existing row.
 
 ## Login with a verification code
 
@@ -32,9 +32,20 @@ The owner is the administrator by default. The login page offers the owner 本�
 
 The 管理 page has three tabs:
 
-- 用户 lists every account that has signed in on this machine: status (待验证/已激活/禁用), project, usage (image count and bytes of the project's assets folder) and activation or last-login times. It never shows image content.
+- 用户 lists every account that has signed in on this machine: status (待验证/已激活/禁用), project, usage (image count and bytes of the project's assets folder) and activation or last-login times. It never shows image content. Each row can be 停用 or 启用 (`admin:user-status`): a disabled account is refused at code request and code login, and its active session is cleared by `account:status`. An administrator cannot disable the account they are currently signed in with.
+- 用户 › 授权邮箱 maintains the email allowlist stored in `allowed_users` (`admin:allowed`, `admin:allowed-add`, `admin:allowed-update`, `admin:allowed-delete`). An administrator can add one email or paste many separated by newlines, commas, semicolons or spaces, edit a note, pause or enable an entry, and delete one. Each row shows 已授权 or 已停用, plus 已登录过 when that email has completed a login on this machine.
 - 系统配置 edits the key-value config: `smtp.host`, `smtp.port`, `smtp.secure`, `smtp.user`, `smtp.pass`, `smtp.from`, `code.ttlMinutes`, `code.length`, `admin.emails`. Sensitive keys are masked in the editor; saving one empty keeps the old value and says 留空，保持原值. Changes take effect on the next operation that reads config.
 - 引导内容 edits the guide records (title, description, enabled) and uploads or replaces their picture (PNG, JPG, WEBP, at most 10 MB). The database seeds one default record, 登录与首次出片引导; the login page displays the latest enabled record to end users.
+
+## The allowed-email list (授权邮箱)
+
+The allowlist is the gate in front of email-code login (`decideAllowedAccess` in `shared/account.ts`, enforced by `AccountService.assertAllowed`):
+
+- **Empty list: no restriction.** When `allowed_users` has no rows, every email can request a code and log in, exactly as before.
+- **Non-empty list: only listed and enabled emails.** An email not in the list is refused at 发送验证码 with 该邮箱未获授权，请联系管理员; the check runs before SMTP config and before any code is issued, so no mail is sent. A listed email whose entry is paused is refused with 该邮箱的授权已停用，请联系管理员. The same check runs again in `verifyLogin`, so changing the list after a code was sent still takes effect.
+- **Disabled accounts** (`users.status = disabled`) are refused at both code request and login with 该邮箱已被禁用，请联系管理员, independently of the list.
+- **本机使用（免登录） is unaffected** by the allowlist: the owner's local no-login entry never checks `allowed_users`.
+- The LAN web page's 账号与管理 tab exposes the same allowlist operations, a user disable/enable list and a 发送验证码 form that shows the 未获授权 refusal, through the backend's `/api/admin/*` and `/api/account/*` routes.
 
 ## Sending mail
 
@@ -50,5 +61,5 @@ All account state is the `account/` folder (database plus guide images). Back it
 - There is no password login and no sign-up flow: everyone needs the administrator's mail configuration to receive a code.
 - Codes live in memory, so a code is lost when the app restarts.
 - The authorization code sits in the local database file in plain text; protect the data root accordingly.
-- The admin page has no disable/enable user action in this slice; `disabled` accounts can exist in the database and are rejected at login, but there is no UI to mark one.
 - There is no 发送测试邮件 button in 管理 › 系统配置; verify the SMTP setup by sending a real login code.
+- The LAN web page exposes the allowlist, user status and code-request check only; system config and guide editing remain on the desktop 管理 page.

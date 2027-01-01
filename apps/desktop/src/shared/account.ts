@@ -58,9 +58,45 @@ export function isValidEmail(email: string): boolean {
 export function parseAdminEmails(raw: string | null | undefined): string[] {
   if (!raw) return []
   return raw
-    .split(/[\s,;，；]+/)
+    .split(/[\s,;，；、]+/)
     .map((item) => normalizeEmail(item))
     .filter((item) => item.length > 0 && isValidEmail(item))
+}
+
+/** Split a pasted list of emails on newlines, commas, semicolons and whitespace. */
+export function parseEmailList(raw: string): { valid: string[]; invalid: string[] } {
+  const tokens = raw
+    .split(/[\s,;，；、]+/)
+    .map((item) => normalizeEmail(item))
+    .filter((item) => item.length > 0)
+  const valid: string[] = []
+  const invalid: string[] = []
+  for (const token of tokens) {
+    if (!isValidEmail(token)) {
+      if (!invalid.includes(token)) invalid.push(token)
+    } else if (!valid.includes(token)) {
+      valid.push(token)
+    }
+  }
+  return { valid, invalid }
+}
+
+export type AllowedAccess = 'open' | 'allowed' | 'not_allowed' | 'disabled'
+
+/**
+ * Whitelist rule: an empty list allows every email (current behaviour); a
+ * non-empty list allows only emails listed and enabled.
+ */
+export function decideAllowedAccess(entries: ReadonlyArray<{ email: string; enabled: boolean }>, email: string): AllowedAccess {
+  if (entries.length === 0) return 'open'
+  const normalized = normalizeEmail(email)
+  const entry = entries.find((item) => normalizeEmail(item.email) === normalized)
+  if (!entry) return 'not_allowed'
+  return entry.enabled ? 'allowed' : 'disabled'
+}
+
+export function allowedRejectionMessage(access: Exclude<AllowedAccess, 'open' | 'allowed'>): string {
+  return access === 'disabled' ? '该邮箱的授权已停用，请联系管理员' : '该邮箱未获授权，请联系管理员'
 }
 
 export function parseBoolean(value: string | null | undefined, fallback: boolean): boolean {
@@ -159,6 +195,40 @@ export interface AdminConfigSaveInput {
   value: string
 }
 
+export interface AdminAllowedRow {
+  recordId: string
+  email: string
+  note: string
+  enabled: boolean
+  statusLabel: string
+  /** True once this email has completed a code login on this machine. */
+  loggedIn: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AdminAllowedAddInput {
+  /** One or more emails separated by newlines, commas, semicolons or whitespace. */
+  text: string
+  note?: string
+  enabled?: boolean
+}
+
+export interface AdminAllowedUpdateInput {
+  email: string
+  note?: string
+  enabled?: boolean
+}
+
+export interface AdminAllowedDeleteInput {
+  email: string
+}
+
+export interface AdminUserStatusInput {
+  email: string
+  status: 'active' | 'disabled'
+}
+
 export interface AdminGuideRecord {
   recordId: string
   title: string
@@ -191,6 +261,23 @@ export const accountSchemas = {
   authVerify: z.object({
     email: z.string().trim().min(3, '请输入邮箱').max(254, '邮箱过长'),
     code: z.string().trim().min(4, '请输入验证码').max(12, '验证码格式不正确').regex(/^\d+$/, '验证码只能是数字'),
+  }),
+  adminAllowedAdd: z.object({
+    text: z.string().trim().min(1, '请输入邮箱').max(8000, '一次最多粘贴 8000 个字符'),
+    note: z.string().trim().max(200, '备注过长').optional(),
+    enabled: z.boolean().optional(),
+  }),
+  adminAllowedUpdate: z.object({
+    email: z.string().trim().min(3, '请选择邮箱').max(254, '邮箱过长'),
+    note: z.string().trim().max(200, '备注过长').optional(),
+    enabled: z.boolean().optional(),
+  }),
+  adminAllowedDelete: z.object({
+    email: z.string().trim().min(3, '请选择邮箱').max(254, '邮箱过长'),
+  }),
+  adminUserStatus: z.object({
+    email: z.string().trim().min(3, '请选择账号').max(254, '邮箱过长'),
+    status: z.enum(['active', 'disabled']),
   }),
   adminConfigSave: z.object({
     key: z

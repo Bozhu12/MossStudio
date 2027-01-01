@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import type { AdminAllowedRow, AdminUserRow, AuthSession } from '@shared/account'
 import type { Catalog, GalleryItem, GalleryPage, InstanceInfo, JobRecord, ProjectDocument, ProjectSummary } from '@shared/types'
 import { clampBox, exampleDraft, type LayoutDraft } from '../lib/layout'
 import { Button, Card, EmptyState, Field, Input, Pill, ProgressBar, Select, Spinner, Textarea } from '../components/ui'
+import { Notice } from '../components/common/Notice'
 import { LayoutEditor } from './LayoutEditor'
 import '../styles.css'
 
@@ -50,6 +52,264 @@ interface Bootstrap {
   gallery: GalleryPage
 }
 
+/** Web-side account management: allowed emails, users, and the login whitelist check. */
+function AccountAdmin({ token }: { token: string }): React.JSX.Element {
+  const [session, setSession] = useState<AuthSession | null>(null)
+  const [allowed, setAllowed] = useState<AdminAllowedRow[] | null>(null)
+  const [users, setUsers] = useState<AdminUserRow[] | null>(null)
+  const [notes, setNotes] = useState<Record<string, string>>({})
+  const [addText, setAddText] = useState('')
+  const [addNote, setAddNote] = useState('')
+  const [loginEmail, setLoginEmail] = useState('')
+  const [loginMessage, setLoginMessage] = useState<{ tone: 'ok' | 'danger'; text: string } | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const nextSession = await api<AuthSession>(token, '/api/account/status')
+        const [nextAllowed, nextUsers] = await Promise.all([
+          api<AdminAllowedRow[]>(token, '/api/admin/allowed'),
+          api<AdminUserRow[]>(token, '/api/admin/users'),
+        ])
+        if (cancelled) return
+        setSession(nextSession)
+        setAllowed(nextAllowed)
+        setUsers(nextUsers)
+        setNotes(Object.fromEntries(nextAllowed.map((row) => [row.email, row.note])))
+      } catch (cause) {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause))
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [token])
+
+  function applyAllowed(next: AdminAllowedRow[]): void {
+    setAllowed(next)
+    setNotes(Object.fromEntries(next.map((row) => [row.email, row.note])))
+  }
+
+  async function run(label: string, action: () => Promise<void>): Promise<void> {
+    setBusy(label)
+    setError('')
+    try {
+      await action()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      {error ? <Notice tone="danger">{error}</Notice> : null}
+      {session ? (
+        <Card tone="panel" className="flex flex-col gap-2 p-4">
+          <span className="text-control font-medium">当前账号状态</span>
+          <span className="text-caption text-ink-2">
+            {session.authenticated ? (session.email ? `已登录：${session.email}` : '本机使用（免登录）') : '未登录'}
+            {session.isAdmin ? ' · 管理员' : ' · 普通用户'}
+          </span>
+        </Card>
+      ) : null}
+
+      <Card tone="panel" className="flex flex-col gap-3 p-4">
+        <span className="text-control font-medium">授权邮箱</span>
+        <p className="text-caption text-ink-2">
+          名单非空时，只有名单内且启用的邮箱可以请求验证码并登录；名单为空时不限制，所有邮箱都可以登录。本机使用（免登录）不受名单影响。
+        </p>
+        <Field label="邮箱" hint="单个输入，或用换行、逗号分隔一次粘贴多个">
+          <Textarea
+            aria-label="授权邮箱"
+            rows={3}
+            value={addText}
+            onChange={(event) => setAddText(event.target.value)}
+            placeholder="name@example.com"
+          />
+        </Field>
+        <Field label="备注（可选）">
+          <Input aria-label="授权备注" value={addNote} onChange={(event) => setAddNote(event.target.value)} placeholder="例如：同事小王" />
+        </Field>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="md"
+            tone="primary"
+            disabled={!addText.trim() || busy === 'add'}
+            onClick={() =>
+              void run('add', async () => {
+                const next = await api<AdminAllowedRow[]>(token, '/api/admin/allowed', {
+                  method: 'POST',
+                  body: JSON.stringify({ text: addText, note: addNote.trim() || undefined }),
+                })
+                applyAllowed(next)
+                setAddText('')
+                setAddNote('')
+              })
+            }
+          >
+            {busy === 'add' ? '正在添加…' : '添加授权'}
+          </Button>
+          <span className="text-caption text-ink-2">
+            已授权 {allowed?.length ?? 0} 个邮箱{allowed?.length === 0 ? '（名单为空，不限制登录）' : ''}
+          </span>
+        </div>
+        {allowed && allowed.length === 0 ? (
+          <EmptyState
+            size="section"
+            title="还没有授权邮箱"
+            description="名单为空时不限制登录；添加邮箱后，只有名单里的邮箱可以请求验证码并登录。"
+          />
+        ) : null}
+        {allowed?.map((row) => (
+          <div key={row.recordId} className="flex flex-col gap-2 rounded-lg bg-well p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-control text-ink">{row.email}</span>
+              <Pill tone={row.enabled ? 'ok' : 'warn'}>{row.statusLabel}</Pill>
+              {row.loggedIn ? <Pill tone="accent">已登录过</Pill> : null}
+            </div>
+            <span className="text-caption text-ink-2">{row.note || '未填写备注'}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                className="w-44"
+                aria-label={`${row.email} 的备注`}
+                value={notes[row.email] ?? ''}
+                placeholder="备注"
+                onChange={(event) => setNotes((previous) => ({ ...previous, [row.email]: event.target.value }))}
+              />
+              <Button
+                size="sm"
+                tone="secondary"
+                aria-label={`保存 ${row.email} 的备注`}
+                disabled={busy === row.email || (notes[row.email] ?? '') === row.note}
+                onClick={() =>
+                  void run(row.email, async () => {
+                    const next = await api<AdminAllowedRow[]>(token, '/api/admin/allowed/update', {
+                      method: 'POST',
+                      body: JSON.stringify({ email: row.email, note: notes[row.email] ?? '' }),
+                    })
+                    applyAllowed(next)
+                  })
+                }
+              >
+                保存备注
+              </Button>
+              <Button
+                size="sm"
+                tone="secondary"
+                aria-label={`${row.enabled ? '停用' : '启用'}授权 ${row.email}`}
+                disabled={busy === row.email}
+                onClick={() =>
+                  void run(row.email, async () => {
+                    const next = await api<AdminAllowedRow[]>(token, '/api/admin/allowed/update', {
+                      method: 'POST',
+                      body: JSON.stringify({ email: row.email, enabled: !row.enabled }),
+                    })
+                    applyAllowed(next)
+                  })
+                }
+              >
+                {row.enabled ? '停用' : '启用'}
+              </Button>
+              <Button
+                size="sm"
+                tone="ghost-danger"
+                aria-label={`删除授权 ${row.email}`}
+                disabled={busy === row.email}
+                onClick={() =>
+                  void run(row.email, async () => {
+                    const next = await api<AdminAllowedRow[]>(token, '/api/admin/allowed/delete', {
+                      method: 'POST',
+                      body: JSON.stringify({ email: row.email }),
+                    })
+                    applyAllowed(next)
+                  })
+                }
+              >
+                删除
+              </Button>
+            </div>
+          </div>
+        ))}
+      </Card>
+
+      <Card tone="panel" className="flex flex-col gap-3 p-4">
+        <span className="text-control font-medium">验证登录阶段拦截</span>
+        <p className="text-caption text-ink-2">输入一个邮箱并点「发送验证码」：不在授权名单里的邮箱会在发码前被拒绝并给出提示。</p>
+        <Field label="邮箱">
+          <Input
+            type="email"
+            aria-label="登录邮箱"
+            value={loginEmail}
+            onChange={(event) => setLoginEmail(event.target.value)}
+            placeholder="name@example.com"
+          />
+        </Field>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="md"
+            tone="secondary"
+            disabled={!loginEmail.trim() || busy === 'login'}
+            onClick={() =>
+              void run('login', async () => {
+                setLoginMessage(null)
+                try {
+                  const result = await api<{ email: string }>(token, '/api/account/start', {
+                    method: 'POST',
+                    body: JSON.stringify({ email: loginEmail }),
+                  })
+                  setLoginMessage({ tone: 'ok', text: `验证码已发送到 ${result.email}，请到邮箱查收。` })
+                } catch (cause) {
+                  setLoginMessage({ tone: 'danger', text: cause instanceof Error ? cause.message : String(cause) })
+                }
+              })
+            }
+          >
+            {busy === 'login' ? '正在发送…' : '发送验证码'}
+          </Button>
+          {loginMessage ? (
+            <span className={loginMessage.tone === 'danger' ? 'text-ui text-danger' : 'text-ui text-ok'}>{loginMessage.text}</span>
+          ) : null}
+        </div>
+      </Card>
+
+      <Card tone="panel" className="flex flex-col gap-3 p-4">
+        <span className="text-control font-medium">已登录用户</span>
+        {users && users.length === 0 ? (
+          <EmptyState size="section" title="还没有用户" description="有人用邮箱验证码登录后，这里会出现他们的账号。" />
+        ) : null}
+        {users?.map((row) => (
+          <div key={row.recordId} className="flex flex-wrap items-center gap-2 rounded-lg bg-well p-3">
+            <span className="text-control text-ink">{row.email}</span>
+            <Pill tone={row.status === 'active' ? 'ok' : row.status === 'disabled' ? 'danger' : 'warn'}>{row.statusLabel}</Pill>
+            <Button
+              size="sm"
+              tone="secondary"
+              aria-label={`${row.status === 'disabled' ? '启用' : '停用'}用户 ${row.email}`}
+              disabled={busy === row.email}
+              onClick={() =>
+                void run(row.email, async () => {
+                  const updated = await api<AdminUserRow>(token, '/api/admin/users/status', {
+                    method: 'POST',
+                    body: JSON.stringify({ email: row.email, status: row.status === 'disabled' ? 'active' : 'disabled' }),
+                  })
+                  setUsers((previous) => (previous ?? []).map((item) => (item.recordId === updated.recordId ? updated : item)))
+                })
+              }
+            >
+              {row.status === 'disabled' ? '启用' : '停用'}
+            </Button>
+          </div>
+        ))}
+      </Card>
+    </div>
+  )
+}
+
 const SIZES: Array<[string, number, number]> = [
   ['512²', 512, 512],
   ['768²', 768, 768],
@@ -76,6 +336,7 @@ function App(): React.JSX.Element {
   const [seriesId, setSeriesId] = useState('')
   const [page, setPage] = useState(1)
   const [gallery, setGallery] = useState<GalleryItem[]>([])
+  const [view, setView] = useState<'studio' | 'account'>('studio')
 
   const loaded = useMemo(() => Boolean(bootstrap), [bootstrap])
 
@@ -258,6 +519,26 @@ function App(): React.JSX.Element {
     )
   }
 
+  if (view === 'account') {
+    return (
+      <main className="mx-auto flex min-h-dvh w-full max-w-[760px] flex-col gap-4 bg-surface px-4 pb-10 pt-5 text-ink">
+        <header className="flex items-center justify-between gap-3">
+          <h1 className="text-title font-semibold">MossStudio</h1>
+          <Pill tone="ok">已连接电脑</Pill>
+        </header>
+        <div className="flex gap-2">
+          <Button size="sm" tone="secondary" onClick={() => setView('studio')}>
+            出片
+          </Button>
+          <Button size="sm" tone="primary" onClick={() => setView('account')}>
+            账号与管理
+          </Button>
+        </div>
+        <AccountAdmin token={token} />
+      </main>
+    )
+  }
+
   const active = job && ['starting', 'running'].includes(job.state)
   const stateText: Record<string, string> = {
     queued: '排队中',
@@ -274,6 +555,14 @@ function App(): React.JSX.Element {
         <h1 className="text-title font-semibold">MossStudio</h1>
         <Pill tone="ok">已连接电脑</Pill>
       </header>
+      <div className="flex gap-2">
+        <Button size="sm" tone="primary" onClick={() => setView('studio')}>
+          出片
+        </Button>
+        <Button size="sm" tone="secondary" onClick={() => setView('account')}>
+          账号与管理
+        </Button>
+      </div>
 
       {error ? <div className="rounded-lg bg-danger-soft px-3 py-2 text-ui text-danger">{error}</div> : null}
 

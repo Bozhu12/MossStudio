@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Plus, RefreshCw } from 'lucide-react'
+import { Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { Ipc } from '@shared/channels'
-import type { AdminConfigEntry, AdminGuideRecord, AdminUserRow } from '@shared/account'
+import type { AdminAllowedRow, AdminConfigEntry, AdminGuideRecord, AdminUserRow } from '@shared/account'
 import { call } from '../lib/api'
 import { cloverUrl } from '../lib/clover'
 import { bytes, dateTime, relative } from '../lib/format'
 import { useApp } from '../store'
 import {
   Button,
+  ConfirmDialog,
   EmptyState,
   Field,
   Group,
@@ -34,13 +35,25 @@ function errorText(caught: unknown): string {
 }
 
 function UsersTab(): React.JSX.Element {
+  const toast = useToast()
   const [rows, setRows] = useState<AdminUserRow[] | null>(null)
+  const [allowed, setAllowed] = useState<AdminAllowedRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [busyUser, setBusyUser] = useState<string | null>(null)
+  const [addText, setAddText] = useState('')
+  const [addNote, setAddNote] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [notes, setNotes] = useState<Record<string, string>>({})
+  const [busyAllowed, setBusyAllowed] = useState<string | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<AdminAllowedRow | null>(null)
 
   const load = useCallback(async () => {
     setError(null)
     try {
-      setRows(await call<AdminUserRow[]>(Ipc.adminUsers))
+      const [nextRows, nextAllowed] = await Promise.all([call<AdminUserRow[]>(Ipc.adminUsers), call<AdminAllowedRow[]>(Ipc.adminAllowed)])
+      setRows(nextRows)
+      setAllowed(nextAllowed)
+      setNotes(Object.fromEntries(nextAllowed.map((row) => [row.email, row.note])))
     } catch (caught) {
       setError(errorText(caught))
     }
@@ -50,59 +63,257 @@ function UsersTab(): React.JSX.Element {
     void load()
   }, [load])
 
+  function applyAllowed(next: AdminAllowedRow[]): void {
+    setAllowed(next)
+    setNotes(Object.fromEntries(next.map((row) => [row.email, row.note])))
+  }
+
+  async function setUserStatus(row: AdminUserRow, status: 'active' | 'disabled'): Promise<void> {
+    setBusyUser(row.email)
+    setError(null)
+    try {
+      const updated = await call<AdminUserRow>(Ipc.adminUserStatus, { email: row.email, status })
+      setRows((previous) => (previous ?? []).map((item) => (item.recordId === updated.recordId ? updated : item)))
+      toast.push(status === 'disabled' ? `已停用 ${row.email}` : `已启用 ${row.email}`, 'success')
+    } catch (caught) {
+      setError(errorText(caught))
+    } finally {
+      setBusyUser(null)
+    }
+  }
+
+  async function addAllowed(): Promise<void> {
+    if (!addText.trim()) return
+    setAdding(true)
+    setError(null)
+    try {
+      const next = await call<AdminAllowedRow[]>(Ipc.adminAllowedAdd, { text: addText, note: addNote.trim() || undefined })
+      applyAllowed(next)
+      setAddText('')
+      setAddNote('')
+      toast.push('授权邮箱已保存', 'success')
+    } catch (caught) {
+      setError(errorText(caught))
+    } finally {
+      setAdding(false)
+    }
+  }
+
+  async function updateAllowed(row: AdminAllowedRow, patch: { note?: string; enabled?: boolean }): Promise<void> {
+    setBusyAllowed(row.email)
+    setError(null)
+    try {
+      const next = await call<AdminAllowedRow[]>(Ipc.adminAllowedUpdate, { email: row.email, ...patch })
+      applyAllowed(next)
+      toast.push(
+        patch.enabled === undefined ? `${row.email} 的备注已保存` : patch.enabled ? `已授权 ${row.email}` : `已停用 ${row.email}`,
+        'success',
+      )
+    } catch (caught) {
+      setError(errorText(caught))
+    } finally {
+      setBusyAllowed(null)
+    }
+  }
+
+  async function deleteAllowed(row: AdminAllowedRow): Promise<void> {
+    setBusyAllowed(row.email)
+    setError(null)
+    try {
+      const next = await call<AdminAllowedRow[]>(Ipc.adminAllowedDelete, { email: row.email })
+      applyAllowed(next)
+      setPendingDelete(null)
+      toast.push(`已删除 ${row.email}`, 'success')
+    } catch (caught) {
+      setError(errorText(caught))
+    } finally {
+      setBusyAllowed(null)
+    }
+  }
+
   return (
-    <Section
-      title="用户"
-      description="所有用邮箱验证码登录过的账号。用量只统计各自项目目录里的图片张数与占用空间，不展示图片内容。"
-      actions={
-        <IconButton label="刷新用户" onClick={() => void load()}>
-          <RefreshCw className="size-4" strokeWidth={1.6} aria-hidden="true" />
-        </IconButton>
-      }
-    >
-      {error ? (
-        <Notice
-          tone="danger"
-          action={
-            <Button size="xs" onClick={() => void load()}>
-              重试
-            </Button>
-          }
-        >
-          {error}
-        </Notice>
-      ) : null}
-      {!rows && !error ? <LoadingRow label="正在读取用户…" /> : null}
-      {rows && rows.length === 0 ? (
-        <EmptyState size="section" title="还没有用户" description="有人用邮箱验证码登录后，这里会出现他们的账号。" />
-      ) : null}
-      {rows && rows.length > 0 ? (
+    <>
+      <Section
+        title="用户"
+        description="所有用邮箱验证码登录过的账号。用量只统计各自项目目录里的图片张数与占用空间，不展示图片内容。"
+        actions={
+          <IconButton label="刷新用户" onClick={() => void load()}>
+            <RefreshCw className="size-4" strokeWidth={1.6} aria-hidden="true" />
+          </IconButton>
+        }
+      >
+        {error ? (
+          <Notice
+            tone="danger"
+            action={
+              <Button size="xs" onClick={() => void load()}>
+                重试
+              </Button>
+            }
+          >
+            {error}
+          </Notice>
+        ) : null}
+        {!rows && !error ? <LoadingRow label="正在读取用户…" /> : null}
+        {rows && rows.length === 0 ? (
+          <EmptyState size="section" title="还没有用户" description="有人用邮箱验证码登录后，这里会出现他们的账号。" />
+        ) : null}
+        {rows && rows.length > 0 ? (
+          <Group>
+            {rows.map((row) => (
+              <Row
+                key={row.recordId}
+                title={
+                  <span className="flex items-center gap-2">
+                    {row.email}
+                    <Pill tone={row.status === 'active' ? 'ok' : row.status === 'disabled' ? 'danger' : 'warn'}>{row.statusLabel}</Pill>
+                  </span>
+                }
+                description={
+                  <div className="flex flex-col gap-0.5">
+                    <span>
+                      项目 {row.projectId || '未创建'} · 用量 {row.usage.images} 张图 · {bytes(row.usage.bytes)}
+                    </span>
+                    <span>
+                      激活 {row.activatedAt ? dateTime(row.activatedAt) : '未激活'} · 最近登录{' '}
+                      {row.lastLogin ? `${relative(row.lastLogin)}（${dateTime(row.lastLogin)}）` : '从未'}
+                    </span>
+                  </div>
+                }
+              >
+                {row.status === 'disabled' ? (
+                  <Button
+                    size="xs"
+                    tone="secondary"
+                    aria-label={`启用用户 ${row.email}`}
+                    disabled={busyUser === row.email}
+                    onClick={() => void setUserStatus(row, 'active')}
+                  >
+                    启用
+                  </Button>
+                ) : (
+                  <Button
+                    size="xs"
+                    tone="ghost-danger"
+                    aria-label={`停用用户 ${row.email}`}
+                    disabled={busyUser === row.email}
+                    onClick={() => void setUserStatus(row, 'disabled')}
+                  >
+                    停用
+                  </Button>
+                )}
+              </Row>
+            ))}
+          </Group>
+        ) : null}
+      </Section>
+
+      <Section
+        title="授权邮箱"
+        description="名单非空时，只有名单内且启用的邮箱可以请求验证码并登录；名单为空时不限制，所有邮箱都可以登录。本机使用（免登录）不受名单影响。"
+      >
         <Group>
-          {rows.map((row) => (
-            <Row
-              key={row.recordId}
-              title={
-                <span className="flex items-center gap-2">
-                  {row.email}
-                  <Pill tone={row.status === 'active' ? 'ok' : row.status === 'disabled' ? 'danger' : 'warn'}>{row.statusLabel}</Pill>
-                </span>
-              }
-              description={
-                <div className="flex flex-col gap-0.5">
-                  <span>
-                    项目 {row.projectId || '未创建'} · 用量 {row.usage.images} 张图 · {bytes(row.usage.bytes)}
-                  </span>
-                  <span>
-                    激活 {row.activatedAt ? dateTime(row.activatedAt) : '未激活'} · 最近登录{' '}
-                    {row.lastLogin ? `${relative(row.lastLogin)}（${dateTime(row.lastLogin)}）` : '从未'}
-                  </span>
-                </div>
-              }
-            />
-          ))}
+          <div className="flex flex-col gap-3 p-4">
+            <Field label="邮箱" hint="单个输入，或用换行、逗号分隔一次粘贴多个">
+              <Textarea
+                aria-label="授权邮箱"
+                rows={3}
+                value={addText}
+                onChange={(event) => setAddText(event.target.value)}
+                placeholder="name@example.com"
+              />
+            </Field>
+            <Field label="备注（可选）">
+              <Input
+                aria-label="授权备注"
+                value={addNote}
+                onChange={(event) => setAddNote(event.target.value)}
+                placeholder="例如：同事小王"
+              />
+            </Field>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" tone="secondary" disabled={!addText.trim() || adding} onClick={() => void addAllowed()}>
+                {adding ? '正在添加…' : '添加授权'}
+              </Button>
+              <span className="text-caption text-ink-2">
+                已授权 {allowed?.length ?? 0} 个邮箱{allowed?.length === 0 ? '（名单为空，不限制登录）' : ''}
+              </span>
+            </div>
+          </div>
         </Group>
-      ) : null}
-    </Section>
+        {!allowed && !error ? <LoadingRow label="正在读取授权邮箱…" /> : null}
+        {allowed && allowed.length === 0 ? (
+          <EmptyState
+            size="section"
+            title="还没有授权邮箱"
+            description="名单为空时不限制登录；添加邮箱后，只有名单里的邮箱可以请求验证码并登录。"
+          />
+        ) : null}
+        {allowed && allowed.length > 0 ? (
+          <Group>
+            {allowed.map((row) => (
+              <Row
+                key={row.recordId}
+                title={
+                  <span className="flex items-center gap-2">
+                    {row.email}
+                    <Pill tone={row.enabled ? 'ok' : 'warn'}>{row.statusLabel}</Pill>
+                    {row.loggedIn ? <Pill tone="accent">已登录过</Pill> : null}
+                  </span>
+                }
+                description={row.note || '未填写备注'}
+              >
+                <Input
+                  className="w-40"
+                  aria-label={`${row.email} 的备注`}
+                  value={notes[row.email] ?? ''}
+                  placeholder="备注"
+                  onChange={(event) => setNotes((previous) => ({ ...previous, [row.email]: event.target.value }))}
+                />
+                <Button
+                  size="xs"
+                  tone="secondary"
+                  aria-label={`保存 ${row.email} 的备注`}
+                  disabled={busyAllowed === row.email || (notes[row.email] ?? '') === row.note}
+                  onClick={() => void updateAllowed(row, { note: notes[row.email] ?? '' })}
+                >
+                  保存备注
+                </Button>
+                <Button
+                  size="xs"
+                  tone="secondary"
+                  aria-label={`${row.enabled ? '停用' : '启用'}授权 ${row.email}`}
+                  disabled={busyAllowed === row.email}
+                  onClick={() => void updateAllowed(row, { enabled: !row.enabled })}
+                >
+                  {row.enabled ? '停用' : '启用'}
+                </Button>
+                <Button
+                  size="xs"
+                  tone="ghost-danger"
+                  aria-label={`删除授权 ${row.email}`}
+                  disabled={busyAllowed === row.email}
+                  onClick={() => setPendingDelete(row)}
+                >
+                  <Trash2 className="size-3.5" strokeWidth={1.6} aria-hidden="true" />
+                  删除
+                </Button>
+              </Row>
+            ))}
+          </Group>
+        ) : null}
+      </Section>
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="删除授权邮箱"
+        description={`将从授权名单中删除 ${pendingDelete?.email ?? ''}；删除后该邮箱无法再请求验证码或登录。`}
+        confirmLabel="删除"
+        onClose={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (pendingDelete) void deleteAllowed(pendingDelete)
+        }}
+      />
+    </>
   )
 }
 

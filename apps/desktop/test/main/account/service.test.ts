@@ -238,4 +238,123 @@ describe('local account service: login, projects and admin backend', () => {
     await expect(service.startLogin({ email: 'blocked@example.com' })).rejects.toMatchObject({ code: 'E_ACCOUNT_DISABLED' })
     await expect(service.startLogin({ email: 'not-an-email' })).rejects.toMatchObject({ code: 'E_ACCOUNT_INPUT' })
   })
+
+  it('leaves login unrestricted when the allowlist is empty', async () => {
+    const { sent, service } = setup()
+    await service.adminSaveConfig({ key: 'smtp.user', value: 'sender@example.com' })
+    await service.adminSaveConfig({ key: 'smtp.pass', value: 'auth-code-secret' })
+    expect(await service.adminListAllowed()).toEqual([])
+    await service.startLogin({ email: 'anyone@example.com' })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.to).toBe('anyone@example.com')
+  })
+
+  it('refuses unlisted and disabled allowlist emails before mail is sent or login succeeds', async () => {
+    const { sent, service } = setup()
+    // The allowlist check comes before the SMTP config check: once the list has
+    // any entry, an unlisted email is told 未获授权 even when mail is not set up.
+    await service.adminAddAllowed({ text: 'allowed@example.com' })
+    await expect(service.startLogin({ email: 'stranger@example.com' })).rejects.toMatchObject({
+      code: 'E_ACCOUNT_NOT_ALLOWED',
+      message: '该邮箱未获授权，请联系管理员',
+    })
+    expect(sent).toHaveLength(0)
+
+    await service.adminSaveConfig({ key: 'smtp.user', value: 'sender@example.com' })
+    await service.adminSaveConfig({ key: 'smtp.pass', value: 'auth-code-secret' })
+
+    const added = await service.adminAddAllowed({ text: 'Allowed@Example.com\nfriend@example.com, allowed@example.com', note: '同事' })
+    expect(added.map((row) => row.email)).toEqual(['allowed@example.com', 'friend@example.com'])
+    expect(added[0]).toMatchObject({ note: '同事', enabled: true, statusLabel: '已授权', loggedIn: false })
+    await expect(service.adminAddAllowed({ text: 'ok@example.com\nnot-an-email' })).rejects.toMatchObject({ code: 'E_ACCOUNT_INPUT' })
+
+    await expect(service.startLogin({ email: 'stranger@example.com' })).rejects.toMatchObject({ code: 'E_ACCOUNT_NOT_ALLOWED' })
+    expect(sent).toHaveLength(0)
+
+    await service.startLogin({ email: 'allowed@example.com' })
+    expect(sent).toHaveLength(1)
+
+    // Disabling an allowlist entry refuses the code request with a clear message.
+    const paused = await service.adminUpdateAllowed({ email: 'friend@example.com', enabled: false })
+    expect(paused.find((row) => row.email === 'friend@example.com')).toMatchObject({ enabled: false, statusLabel: '已停用' })
+    await expect(service.startLogin({ email: 'friend@example.com' })).rejects.toMatchObject({
+      code: 'E_ACCOUNT_NOT_ALLOWED',
+      message: '该邮箱的授权已停用，请联系管理员',
+    })
+    expect(sent).toHaveLength(1)
+
+    // The list is checked again at login: removing the email after the code was sent still refuses.
+    await service.adminSaveConfig({ key: 'smtp.user', value: 'sender@example.com' })
+    await service.adminAddAllowed({ text: 'late@example.com' })
+    await service.startLogin({ email: 'late@example.com' })
+    const lateCode = sent.at(-1)!.code
+    await service.adminUpdateAllowed({ email: 'late@example.com', enabled: false })
+    await expect(service.verifyLogin({ email: 'late@example.com', code: lateCode })).rejects.toMatchObject({
+      code: 'E_ACCOUNT_NOT_ALLOWED',
+    })
+
+    const loggedIn = await service.verifyLogin({ email: 'allowed@example.com', code: sent[0]!.code })
+    expect(loggedIn).toMatchObject({ authenticated: true, email: 'allowed@example.com' })
+    // On the owner machine the unauthenticated owner entry is admin; a signed-in ordinary email is not.
+    await service.logout()
+    const list = await service.adminListAllowed()
+    expect(list.find((row) => row.email === 'allowed@example.com')).toMatchObject({ loggedIn: true })
+    expect(list.find((row) => row.email === 'friend@example.com')).toMatchObject({ loggedIn: false })
+
+    // Note edits and deletion round-trip; deleting a missing entry is an error.
+    const noted = await service.adminUpdateAllowed({ email: 'allowed@example.com', note: '团队' })
+    expect(noted.find((row) => row.email === 'allowed@example.com')?.note).toBe('团队')
+    const afterDelete = await service.adminDeleteAllowed({ email: 'allowed@example.com' })
+    expect(afterDelete.some((row) => row.email === 'allowed@example.com')).toBe(false)
+    await expect(service.adminDeleteAllowed({ email: 'allowed@example.com' })).rejects.toMatchObject({ code: 'E_ACCOUNT_NOT_FOUND' })
+  })
+
+  it('lets admins disable and re-enable signed-in users, and keeps owner local mode outside the allowlist', async () => {
+    const { sent, service } = setup()
+    await service.adminSaveConfig({ key: 'smtp.user', value: 'sender@example.com' })
+    await service.adminSaveConfig({ key: 'smtp.pass', value: 'auth-code-secret' })
+    await service.adminSaveConfig({ key: 'admin.emails', value: 'admin@example.com' })
+    await service.adminAddAllowed({ text: 'member@example.com\nadmin@example.com' })
+
+    await service.startLogin({ email: 'member@example.com' })
+    const memberCode = sent.at(-1)!.code
+    const member = await service.verifyLogin({ email: 'member@example.com', code: memberCode })
+    expect(member).toMatchObject({ authenticated: true, email: 'member@example.com', isAdmin: false })
+    await service.logout()
+
+    await service.startLogin({ email: 'admin@example.com' })
+    await service.verifyLogin({ email: 'admin@example.com', code: sent.at(-1)!.code })
+    expect((await service.adminListUsers()).map((row) => row.email)).toContain('member@example.com')
+
+    const disabled = await service.adminSetUserStatus({ email: 'member@example.com', status: 'disabled' })
+    expect(disabled).toMatchObject({ status: 'disabled', statusLabel: '禁用' })
+    const sendsBefore = sent.length
+    await expect(service.startLogin({ email: 'member@example.com' })).rejects.toMatchObject({ code: 'E_ACCOUNT_DISABLED' })
+    expect(sent).toHaveLength(sendsBefore)
+
+    // A code issued before the account is disabled cannot be used to log in.
+    await service.adminSetUserStatus({ email: 'member@example.com', status: 'active' })
+    await service.startLogin({ email: 'member@example.com' })
+    const issuedBeforeDisable = sent.at(-1)!.code
+    await service.adminSetUserStatus({ email: 'member@example.com', status: 'disabled' })
+    await expect(service.verifyLogin({ email: 'member@example.com', code: issuedBeforeDisable })).rejects.toMatchObject({
+      code: 'E_ACCOUNT_DISABLED',
+    })
+
+    const reenabled = await service.adminSetUserStatus({ email: 'member@example.com', status: 'active' })
+    expect(reenabled).toMatchObject({ status: 'active', statusLabel: '已激活' })
+    await service.startLogin({ email: 'member@example.com' })
+    expect(sent.at(-1)?.to).toBe('member@example.com')
+
+    // The signed-in administrator cannot disable their own account.
+    await expect(service.adminSetUserStatus({ email: 'admin@example.com', status: 'disabled' })).rejects.toMatchObject({
+      code: 'E_FORBIDDEN',
+    })
+
+    // Owner local mode ignores the allowlist entirely.
+    await service.logout()
+    const local = await service.useLocalOwner()
+    expect(local).toMatchObject({ authenticated: true, email: null, owner: true, isAdmin: true })
+    expect(await service.adminListAllowed()).not.toHaveLength(0)
+  })
 })

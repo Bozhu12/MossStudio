@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import { CONFIG_SEEDS } from '@main/services/account/config'
 import { openAccountDb, type AccountDatabase } from '@main/services/account/db'
@@ -165,6 +166,81 @@ describe('local account database', () => {
       })
       db.saveConfig('custom.key', 'custom-value')
       expect(db.listConfig().find((row) => row.key === 'custom.key')).toMatchObject({ value: 'custom-value', description: '' })
+    } finally {
+      db.close()
+    }
+  })
+
+  it('upgrades an existing v1 database to the allowlist schema without losing rows', () => {
+    const dir = accountDir()
+    mkdirSync(dir, { recursive: true })
+    const legacy = new DatabaseSync(join(dir, 'account.db'))
+    legacy.exec(`
+      CREATE TABLE account_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE users (
+        email TEXT PRIMARY KEY,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'disabled')),
+        project_id TEXT NOT NULL DEFAULT '',
+        machine_code TEXT NOT NULL DEFAULT '',
+        activated_at INTEGER,
+        last_login INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE config (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE guide (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        image_path TEXT NOT NULL DEFAULT '',
+        image_name TEXT NOT NULL DEFAULT '',
+        image_width INTEGER,
+        image_height INTEGER,
+        image_size INTEGER,
+        image_updated_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      INSERT INTO account_meta (key, value) VALUES ('owner', '1');
+      INSERT INTO users (email, status, project_id, machine_code, activated_at, last_login, created_at)
+        VALUES ('old@example.com', 'active', 'user-old-12345678', 'M1', 10, 20, 5);
+      INSERT INTO config (key, value, description, updated_at) VALUES ('smtp.user', 'old@qq.com', '', 5);
+    `)
+    legacy.close()
+
+    const db = openAccountDb({ accountDir: dir, now: () => 3000 })
+    try {
+      expect(db.meta('schema.version')).toBe('2')
+      expect(db.findUser('old@example.com')).toMatchObject({ status: 'active', projectId: 'user-old-12345678', lastLogin: 20 })
+      expect(db.getConfigText('smtp.user')).toBe('old@qq.com')
+      expect(db.listAllowedUsers()).toEqual([])
+      db.saveAllowedUser('new@example.com', { note: '同事', enabled: true }, 3000)
+      expect(db.listAllowedUsers()).toHaveLength(1)
+      expect(db.isOwner()).toBe(true)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('stores whitelist entries with note, enabled flag and timestamps', () => {
+    const db = openAccountDb({ accountDir: accountDir(), now: () => 1000 })
+    try {
+      expect(db.listAllowedUsers()).toEqual([])
+      const saved = db.saveAllowedUser('Friend@Example.com', { note: '同事', enabled: true }, 1000)
+      expect(saved).toEqual({ email: 'friend@example.com', note: '同事', enabled: true, createdAt: 1000, updatedAt: 1000 })
+      const edited = db.saveAllowedUser('friend@example.com', { note: '老同学' }, 2000)
+      expect(edited).toMatchObject({ note: '老同学', enabled: true, createdAt: 1000, updatedAt: 2000 })
+      const paused = db.saveAllowedUser('friend@example.com', { enabled: false }, 3000)
+      expect(paused).toMatchObject({ note: '老同学', enabled: false, updatedAt: 3000 })
+      expect(db.listAllowedUsers()).toHaveLength(1)
+      expect(db.deleteAllowedUser('friend@example.com')).toBe(true)
+      expect(db.deleteAllowedUser('friend@example.com')).toBe(false)
+      expect(db.listAllowedUsers()).toEqual([])
     } finally {
       db.close()
     }

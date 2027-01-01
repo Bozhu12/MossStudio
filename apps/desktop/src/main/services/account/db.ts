@@ -1,7 +1,8 @@
 /**
  * Local account database (`<data root>/account/account.db`), built on Node's
  * built-in SQLite (node:sqlite): no native build step and no network. Tables:
- * account_meta (owner flag, login session), users, config, guide.
+ * account_meta (owner flag, login session, schema version), users, config,
+ * guide, allowed_users (the admin's email whitelist).
  */
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -19,6 +20,19 @@ export interface UserRecord {
   activatedAt: number | null
   lastLogin: number | null
   createdAt: number
+}
+
+export interface AllowedUserRecord {
+  email: string
+  note: string
+  enabled: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export interface AllowedUserPatch {
+  note?: string
+  enabled?: boolean
 }
 
 export interface GuideRecord {
@@ -99,42 +113,67 @@ export class AccountDatabase {
     this.seed(options.seedGuideImage)
   }
 
+  /**
+   * Versioned, idempotent schema migration. Version 1 is the original four
+   * tables (created IF NOT EXISTS, so an old database keeps every row and only
+   * gains the version marker); version 2 adds allowed_users.
+   */
   private migrate(): void {
     this.connection.exec(`
       CREATE TABLE IF NOT EXISTS account_meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
-      CREATE TABLE IF NOT EXISTS users (
-        email TEXT PRIMARY KEY,
-        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'disabled')),
-        project_id TEXT NOT NULL DEFAULT '',
-        machine_code TEXT NOT NULL DEFAULT '',
-        activated_at INTEGER,
-        last_login INTEGER,
-        created_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS config (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL DEFAULT '',
-        description TEXT NOT NULL DEFAULT '',
-        updated_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS guide (
-        id TEXT PRIMARY KEY,
-        title TEXT NOT NULL DEFAULT '',
-        description TEXT NOT NULL DEFAULT '',
-        enabled INTEGER NOT NULL DEFAULT 1,
-        image_path TEXT NOT NULL DEFAULT '',
-        image_name TEXT NOT NULL DEFAULT '',
-        image_width INTEGER,
-        image_height INTEGER,
-        image_size INTEGER,
-        image_updated_at INTEGER,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
     `)
+    let version = Number(this.meta('schema.version') ?? '0') || 0
+    if (version < 1) {
+      this.connection.exec(`
+        CREATE TABLE IF NOT EXISTS users (
+          email TEXT PRIMARY KEY,
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'disabled')),
+          project_id TEXT NOT NULL DEFAULT '',
+          machine_code TEXT NOT NULL DEFAULT '',
+          activated_at INTEGER,
+          last_login INTEGER,
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS config (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL DEFAULT '',
+          description TEXT NOT NULL DEFAULT '',
+          updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS guide (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL DEFAULT '',
+          description TEXT NOT NULL DEFAULT '',
+          enabled INTEGER NOT NULL DEFAULT 1,
+          image_path TEXT NOT NULL DEFAULT '',
+          image_name TEXT NOT NULL DEFAULT '',
+          image_width INTEGER,
+          image_height INTEGER,
+          image_size INTEGER,
+          image_updated_at INTEGER,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+      `)
+      version = 1
+      this.setMeta('schema.version', String(version))
+    }
+    if (version < 2) {
+      this.connection.exec(`
+        CREATE TABLE IF NOT EXISTS allowed_users (
+          email TEXT PRIMARY KEY,
+          note TEXT NOT NULL DEFAULT '',
+          enabled INTEGER NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+      `)
+      version = 2
+      this.setMeta('schema.version', String(version))
+    }
   }
 
   /** Idempotent seed: missing config keys are added, existing values are kept. */
@@ -296,6 +335,55 @@ export class AccountDatabase {
     if (!sets.length) return
     values.push(normalizeEmail(email))
     this.connection.prepare(`UPDATE users SET ${sets.join(', ')} WHERE email = ?`).run(...values)
+  }
+
+  /* ----------------------------- allowed users ---------------------------- */
+
+  private toAllowedUser(row: Record<string, unknown>): AllowedUserRecord {
+    return {
+      email: asString(row['email']),
+      note: asString(row['note']),
+      enabled: Boolean(row['enabled']),
+      createdAt: asNumber(row['created_at']) ?? 0,
+      updatedAt: asNumber(row['updated_at']) ?? 0,
+    }
+  }
+
+  listAllowedUsers(): AllowedUserRecord[] {
+    const rows = this.connection
+      .prepare('SELECT email, note, enabled, created_at, updated_at FROM allowed_users ORDER BY created_at ASC, email ASC')
+      .all() as Array<Record<string, unknown>>
+    return rows.map((row) => this.toAllowedUser(row))
+  }
+
+  findAllowedUser(email: string): AllowedUserRecord | null {
+    const row = this.connection
+      .prepare('SELECT email, note, enabled, created_at, updated_at FROM allowed_users WHERE email = ?')
+      .get(normalizeEmail(email)) as Record<string, unknown> | undefined
+    return row ? this.toAllowedUser(row) : null
+  }
+
+  /** Insert or update one whitelist entry; undefined fields on an existing row keep their value. */
+  saveAllowedUser(email: string, patch: AllowedUserPatch = {}, now = this.now()): AllowedUserRecord {
+    const normalized = normalizeEmail(email)
+    const existing = this.findAllowedUser(normalized)
+    if (existing) {
+      const note = patch.note === undefined ? existing.note : patch.note
+      const enabled = patch.enabled === undefined ? existing.enabled : patch.enabled
+      this.connection
+        .prepare('UPDATE allowed_users SET note = ?, enabled = ?, updated_at = ? WHERE email = ?')
+        .run(note, enabled ? 1 : 0, now, normalized)
+    } else {
+      this.connection
+        .prepare('INSERT INTO allowed_users (email, note, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+        .run(normalized, patch.note ?? '', patch.enabled === false ? 0 : 1, now, now)
+    }
+    return this.findAllowedUser(normalized)!
+  }
+
+  deleteAllowedUser(email: string): boolean {
+    const result = this.connection.prepare('DELETE FROM allowed_users WHERE email = ?').run(normalizeEmail(email))
+    return Number(result.changes) > 0
   }
 
   /* -------------------------------- guide -------------------------------- */

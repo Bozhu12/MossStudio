@@ -145,6 +145,50 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       return
     }
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    if (req.method === 'GET' && url.pathname === '/api/account/status') {
+      send(res, 200, await rpc('accountStatus'))
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/api/account/start') {
+      send(res, 200, await rpc('accountStart', await readBody(req)))
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/api/account/verify') {
+      send(res, 200, await rpc('accountVerify', await readBody(req)))
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/api/account/logout') {
+      send(res, 200, await rpc('accountLogout'))
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/api/account/guide') {
+      send(res, 200, await rpc('accountGuide'))
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/users') {
+      send(res, 200, await rpc('adminUsers'))
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/api/admin/users/status') {
+      send(res, 200, await rpc('adminUserStatus', await readBody(req)))
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/allowed') {
+      send(res, 200, await rpc('adminAllowed'))
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/api/admin/allowed') {
+      send(res, 200, await rpc('adminAllowedAdd', await readBody(req)))
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/api/admin/allowed/update') {
+      send(res, 200, await rpc('adminAllowedUpdate', await readBody(req)))
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/api/admin/allowed/delete') {
+      send(res, 200, await rpc('adminAllowedDelete', await readBody(req)))
+      return
+    }
     if (req.method === 'GET' && url.pathname === '/api/jobs') {
       send(res, 200, await rpc('listJobs'))
       return
@@ -224,8 +268,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     send(res, 404, { error: 'not found' })
   } catch (error) {
     const code = error instanceof RpcError ? error.code : undefined
-    // A request main refused for what it asked (E_INPUT*, E_IMAGE*, E_NOT_SUPPORTED, E_GPU_TOO_SMALL) is the client's to fix.
-    const status = code && /^E_(INPUT|IMAGE|NOT_SUPPORTED|GPU_TOO_SMALL)/.test(code) ? 400 : 500
+    // A request main refused for what it asked (E_INPUT*, E_IMAGE*, E_NOT_SUPPORTED, E_GPU_TOO_SMALL,
+    // E_ACCOUNT*) is the client's to fix; a permission refusal is 403.
+    const status = code && /^E_(INPUT|IMAGE|NOT_SUPPORTED|GPU_TOO_SMALL|ACCOUNT|CODE)/.test(code) ? 400 : code === 'E_FORBIDDEN' ? 403 : 500
     send(res, status, { error: error instanceof Error ? error.message : String(error), ...(code ? { code } : {}) })
   }
 }

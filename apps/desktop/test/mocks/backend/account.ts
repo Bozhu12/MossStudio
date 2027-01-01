@@ -12,11 +12,16 @@
  */
 import { Ipc } from '@shared/channels'
 import {
+  ACCOUNT_STATUS_LABEL,
   DEFAULT_CODE_LENGTH,
   DEFAULT_CODE_TTL_MINUTES,
+  allowedRejectionMessage,
+  decideAllowedAccess,
   isSensitiveConfigKey,
   maskSecret,
   normalizeEmail,
+  parseEmailList,
+  type AdminAllowedRow,
   type AdminConfigEntry,
   type AdminGuideRecord,
   type AdminUserRow,
@@ -28,6 +33,7 @@ export interface MockAccountState {
   owner: boolean
   session: AuthSession
   users: AdminUserRow[]
+  allowed: AdminAllowedRow[]
   config: AdminConfigEntry[]
   guide: AdminGuideRecord[]
   lastCode: string | null
@@ -84,6 +90,7 @@ export function accountStateFixture(patch: Partial<MockAccountState> = {}): Mock
         usage: { images: 0, bytes: 0 },
       },
     ],
+    allowed: [],
     config: [
       configEntry('smtp.host', 'smtp.qq.com', 'QQ 邮箱 SMTP 服务器地址'),
       configEntry('smtp.port', '465'),
@@ -130,6 +137,32 @@ function requireAdmin(state: MockAccountState): void {
   }
 }
 
+function allowedRows(state: MockAccountState): AdminAllowedRow[] {
+  const loggedIn = new Set(state.users.filter((user) => user.lastLogin !== null).map((user) => normalizeEmail(user.email)))
+  return state.allowed.map((row) => ({ ...row, loggedIn: loggedIn.has(row.email) }))
+}
+
+function allowedRow(email: string, note: string, enabled: boolean): AdminAllowedRow {
+  const now = new Date().toISOString()
+  return {
+    recordId: email,
+    email,
+    note,
+    enabled,
+    statusLabel: enabled ? '已授权' : '已停用',
+    loggedIn: false,
+    createdAt: now,
+    updatedAt: now,
+  }
+}
+
+function assertAllowed(state: MockAccountState, email: string): void {
+  const access = decideAllowedAccess(state.allowed, email)
+  if (access === 'not_allowed' || access === 'disabled') {
+    throw Object.assign(new Error(allowedRejectionMessage(access)), { code: 'E_ACCOUNT_NOT_ALLOWED' })
+  }
+}
+
 export function addAccountHandlers(
   register: (channel: string, handler: (payload: unknown, context: AccountContext) => unknown) => void,
   toIpcError: (code: string, message: string) => Error,
@@ -142,6 +175,7 @@ export function addAccountHandlers(
     const input = payload as { email?: string }
     const email = normalizeEmail(input.email ?? '')
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw Object.assign(new Error('请输入有效的邮箱地址'), { code: 'E_ACCOUNT_INPUT' })
+    assertAllowed(state.account, email)
     if (state.account.sendError) throw Object.assign(new Error(state.account.sendError), { code: 'E_SMTP' })
     const existing = state.account.users.find((user) => normalizeEmail(user.email) === email)
     if (existing?.status === 'disabled') throw Object.assign(new Error('该邮箱已被禁用，请联系管理员'), { code: 'E_ACCOUNT_DISABLED' })
@@ -162,6 +196,7 @@ export function addAccountHandlers(
     if (!state.account.lastCode || input.code !== state.account.lastCode) {
       throw Object.assign(new Error('验证码不正确，请检查后重试'), { code: 'E_CODE' })
     }
+    assertAllowed(state.account, email)
     const existing = state.account.users.find((user) => normalizeEmail(user.email) === email)
     if (existing?.status === 'disabled') throw Object.assign(new Error('该邮箱已被禁用，请联系管理员'), { code: 'E_ACCOUNT_DISABLED' })
     const projectId = existing?.projectId || `user-${(email.split('@')[0] ?? 'user').replace(/[^a-zA-Z0-9_-]/g, '')}-12345678`
@@ -240,6 +275,88 @@ export function addAccountHandlers(
   handlers.set(Ipc.adminUsers, (_, { state }) => {
     requireAdmin(state.account)
     return state.account.users
+  })
+
+  handlers.set(Ipc.adminUserStatus, (payload, { state }) => {
+    requireAdmin(state.account)
+    const { email, status } = payload as { email: string; status: 'active' | 'disabled' }
+    const normalized = normalizeEmail(email)
+    const existing = state.account.users.find((user) => normalizeEmail(user.email) === normalized)
+    if (!existing) throw Object.assign(new Error('用户不存在'), { code: 'E_ACCOUNT_NOT_FOUND' })
+    if (status === 'disabled' && state.account.session.email === normalized) {
+      throw Object.assign(new Error('不能停用当前登录的账号'), { code: 'E_FORBIDDEN' })
+    }
+    const updated: AdminUserRow = {
+      ...existing,
+      status,
+      statusLabel: ACCOUNT_STATUS_LABEL[status],
+    }
+    state.account.users = state.account.users.map((user) => (user.recordId === existing.recordId ? updated : user))
+    return updated
+  })
+
+  handlers.set(Ipc.adminAllowed, (_, { state }) => {
+    requireAdmin(state.account)
+    return allowedRows(state.account)
+  })
+
+  handlers.set(Ipc.adminAllowedAdd, (payload, { state }) => {
+    requireAdmin(state.account)
+    const input = payload as { text: string; note?: string; enabled?: boolean }
+    const { valid, invalid } = parseEmailList(input.text)
+    if (invalid.length) throw Object.assign(new Error(`邮箱格式不正确：${invalid.join('、')}`), { code: 'E_ACCOUNT_INPUT' })
+    if (!valid.length) throw Object.assign(new Error('请输入至少一个邮箱地址'), { code: 'E_ACCOUNT_INPUT' })
+    for (const email of valid) {
+      const existing = state.account.allowed.find((row) => row.email === email)
+      const note = input.note?.trim()
+      if (existing) {
+        state.account.allowed = state.account.allowed.map((row) =>
+          row.email === email
+            ? {
+                ...row,
+                note: note || row.note,
+                enabled: input.enabled ?? row.enabled,
+                statusLabel: (input.enabled ?? row.enabled) ? '已授权' : '已停用',
+              }
+            : row,
+        )
+      } else {
+        const enabled = input.enabled !== false
+        state.account.allowed = [...state.account.allowed, allowedRow(email, note ?? '', enabled)]
+      }
+    }
+    return allowedRows(state.account)
+  })
+
+  handlers.set(Ipc.adminAllowedUpdate, (payload, { state }) => {
+    requireAdmin(state.account)
+    const input = payload as { email: string; note?: string; enabled?: boolean }
+    const email = normalizeEmail(input.email)
+    const existing = state.account.allowed.find((row) => row.email === email)
+    if (!existing) throw Object.assign(new Error('授权邮箱不存在'), { code: 'E_ACCOUNT_NOT_FOUND' })
+    const enabled = input.enabled ?? existing.enabled
+    state.account.allowed = state.account.allowed.map((row) =>
+      row.email === email
+        ? {
+            ...row,
+            note: input.note === undefined ? row.note : input.note,
+            enabled,
+            statusLabel: enabled ? '已授权' : '已停用',
+            updatedAt: new Date().toISOString(),
+          }
+        : row,
+    )
+    return allowedRows(state.account)
+  })
+
+  handlers.set(Ipc.adminAllowedDelete, (payload, { state }) => {
+    requireAdmin(state.account)
+    const email = normalizeEmail((payload as { email: string }).email)
+    if (!state.account.allowed.some((row) => row.email === email)) {
+      throw Object.assign(new Error('授权邮箱不存在'), { code: 'E_ACCOUNT_NOT_FOUND' })
+    }
+    state.account.allowed = state.account.allowed.filter((row) => row.email !== email)
+    return allowedRows(state.account)
   })
 
   handlers.set(Ipc.adminConfig, (_, { state }) => {
