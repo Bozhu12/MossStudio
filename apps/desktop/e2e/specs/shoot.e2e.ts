@@ -148,7 +148,28 @@ describe('shoot page', () => {
     await selectBasicMatrix(page, 2)
 
     await expect(root.locator('[data-combo-total]').innerText()).resolves.toBe('共 4 张')
+    await root.getByText('标准参数 · 20 步 / CFG 3').waitFor()
     await expectVisualRules(page, 'shoot recipe light', AXIS_STRIP_ALLOW)
+
+    // 配方详情 shows the effective standard recipe and only the portrait reference.
+    await root.getByRole('button', { name: '配方详情' }).click()
+    const details = root.locator('[data-testid="recipe-details"]')
+    const detailsText = await details.innerText()
+    expect(detailsText).toContain('步数：20')
+    expect(detailsText).toContain('CFG：3')
+    expect(detailsText).toContain('尺寸：832 × 1216')
+    expect(detailsText).toContain('参考图（共 1 张）')
+    expect(detailsText).toContain('人像')
+    expect(detailsText).not.toContain('服装 ')
+    expect(detailsText).not.toContain('姿势 ')
+    // Draft is an explicit toggle and keeps the chosen size.
+    await root.locator('[aria-label="草稿模式"]').first().click()
+    await root.getByText('草稿参数 · 8 步 / CFG 1').waitFor()
+    expect(await details.innerText()).toContain('步数：8')
+    expect(await details.innerText()).toContain('尺寸：832 × 1216')
+    await root.locator('[aria-label="草稿模式"]').first().click()
+    await root.getByText('标准参数 · 20 步 / CFG 3').waitFor()
+    await root.getByRole('button', { name: '收起配方详情' }).click()
 
     // Record every task card state the DOM commits so transitions are proven, not raced.
     await page.evaluate(() => {
