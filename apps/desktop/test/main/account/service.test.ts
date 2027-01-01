@@ -131,7 +131,7 @@ describe('local account service: login, projects and admin backend', () => {
 
     const guides = await service.adminListGuide()
     expect(guides).toHaveLength(1)
-    expect(guides[0]).toMatchObject({ recordId: 'guide-default', title: '登录与首次出片引导', enabled: true, imagePath: null })
+    expect(guides[0]).toMatchObject({ recordId: 'guide-default', title: '登录与首次出片引导', enabled: false, imagePath: null })
 
     const created = await service.adminSaveGuide({ recordId: null, title: '第二条引导', description: '照着做', enabled: true })
     const firstImage = join(dataRoot(), 'guide-1.png')

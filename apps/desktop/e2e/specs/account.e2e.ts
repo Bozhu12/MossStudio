@@ -210,7 +210,7 @@ describe('account login and admin', () => {
       .toBe('active')
   })
 
-  it('shows users and edits masked config, with no guide content tab', async () => {
+  it('shows users and edits masked config, with only a collapsed guide restore section', async () => {
     const page = await app.open({ scenario: 'ready', route: '/admin', theme: 'light' })
     await expect.poll(() => page.getByRole('heading', { name: '管理' }).isVisible()).toBe(true)
 
@@ -257,12 +257,43 @@ describe('account login and admin', () => {
     expect(await passInput.inputValue()).toBe('')
     await app.screenshot('admin-config-light')
 
-    // Guide content is gone: the admin page only has users and system config.
+    // No guide tab and no editor until the default-collapsed restore section is opened.
     expect(await page.getByRole('tab', { name: '引导内容' }).count()).toBe(0)
-    expect(await page.getByText('引导内容').count()).toBe(0)
+    expect(await page.getByLabel('标题').count()).toBe(0)
+    expect(await page.getByRole('button', { name: '展开引导内容' }).isVisible()).toBe(true)
+    await page.getByRole('button', { name: '展开引导内容' }).click()
+    await expect.poll(() => page.getByLabel('标题').inputValue()).toBe('登录与首次出片引导')
+    expect(await page.getByRole('switch', { name: '启用引导内容' }).getAttribute('aria-checked')).toBe('false')
+    await app.screenshot('admin-guide-restore-light')
+    await page.getByRole('button', { name: '收起引导内容' }).click()
+    expect(await page.getByLabel('标题').count()).toBe(0)
 
     // The rail opens the admin page too.
     await rail(page).getByRole('button', { name: '管理' }).click()
     await expect.poll(() => page.getByRole('heading', { name: '管理' }).isVisible()).toBe(true)
+  })
+  it('keeps the login page free of the guide by default and restores it from the hidden admin section', async () => {
+    const page = await app.open({ scenario: 'signedOut', route: '/studio', theme: 'light' })
+    await expect.poll(() => page.getByRole('heading', { name: '登录 MossStudio' }).isVisible()).toBe(true)
+    expect(await page.locator('[data-login-guide]').count()).toBe(0)
+
+    await page.getByRole('button', { name: '本机管理设置' }).click()
+    await expect.poll(() => page.getByRole('heading', { name: '管理' }).isVisible()).toBe(true)
+    await page.getByRole('tab', { name: '系统配置' }).click()
+    expect(await page.getByLabel('标题').count()).toBe(0)
+    await page.getByRole('button', { name: '展开引导内容' }).click()
+    await expect.poll(() => page.getByLabel('标题').inputValue()).toBe('登录与首次出片引导')
+    const toggle = page.getByRole('switch', { name: '启用引导内容' })
+    expect(await toggle.getAttribute('aria-checked')).toBe('false')
+    await toggle.click()
+    expect(await toggle.getAttribute('aria-checked')).toBe('true')
+    await page.getByLabel('标题').fill('恢复的引导')
+    await page.getByRole('button', { name: '保存', exact: true }).click()
+    await expect.poll(() => page.evaluate(() => (window.__mock.state.account as MockAccountState).guide[0]?.enabled)).toBe(true)
+    await expect.poll(() => page.evaluate(() => (window.__mock.state.account as MockAccountState).guide[0]?.title)).toBe('恢复的引导')
+
+    await page.getByRole('button', { name: '返回登录' }).click()
+    await expect.poll(() => page.getByRole('heading', { name: '登录 MossStudio' }).isVisible()).toBe(true)
+    await expect.poll(() => page.locator('[data-login-guide-title]').textContent()).toContain('恢复的引导')
   })
 })

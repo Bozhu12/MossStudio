@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Ipc } from '@shared/channels'
-import type { AuthSession, AuthStartResult } from '@shared/account'
+import type { AdminGuideRecord, AuthSession, AuthStartResult } from '@shared/account'
 import { call } from '../lib/api'
+import { cloverUrl } from '../lib/clover'
 import { useApp } from '../store'
 import { Button, Field, Input, PageHeader } from '../components/ui'
 import { Notice } from '../components/common/Notice'
@@ -24,6 +25,19 @@ export function LoginPage(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [cooldown, setCooldown] = useState(0)
   const [enteringLocal, setEnteringLocal] = useState(false)
+  const [guide, setGuide] = useState<AdminGuideRecord | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void call<AdminGuideRecord | null>(Ipc.authGuide)
+      .then((record) => {
+        if (!cancelled) setGuide(record)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     if (cooldown <= 0) return
@@ -92,6 +106,26 @@ export function LoginPage(): React.JSX.Element {
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-8">
         <div className="flex w-full max-w-[440px] flex-col gap-6 rounded-2xl bg-panel p-8">
           <PageHeader title="登录 MossStudio" description="输入邮箱，我们会发送一封验证码邮件；首次登录会自动为你创建一个专属项目。" />
+          {guide ? (
+            <div data-login-guide className="flex flex-col gap-3 rounded-lg bg-well p-3">
+              <div data-login-guide-title className="text-section font-semibold text-ink">
+                {guide.title || '新手指引'}
+              </div>
+              {guide.imagePath ? (
+                <img
+                  data-login-guide-image
+                  src={cloverUrl(guide.imagePath, guide.imageUpdatedAt ? Date.parse(guide.imageUpdatedAt) : undefined)}
+                  alt={guide.title || '引导图'}
+                  className="max-h-48 w-full rounded-md object-contain"
+                />
+              ) : null}
+              {guide.description ? (
+                <p data-login-guide-description className="whitespace-pre-wrap text-caption text-ink-2">
+                  {guide.description}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           {auth?.configError ? (
             auth.isAdmin ? (
               <Notice

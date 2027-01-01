@@ -40,7 +40,7 @@ describe('local account database', () => {
 
       const guide = db.listGuide()
       expect(guide).toHaveLength(1)
-      expect(guide[0]).toMatchObject({ id: 'guide-default', title: '登录与首次出片引导', enabled: true, imagePath: null })
+      expect(guide[0]).toMatchObject({ id: 'guide-default', title: '登录与首次出片引导', enabled: false, imagePath: null })
       expect(guide[0]?.description).toContain('怎么登录')
     } finally {
       db.close()
@@ -94,6 +94,32 @@ describe('local account database', () => {
       expect(second.listConfig()).toHaveLength(CONFIG_SEEDS.length)
     } finally {
       second.close()
+    }
+  })
+
+  it('migrates an untouched enabled default guide seed to disabled while keeping a customized record enabled', () => {
+    const dir = accountDir()
+    const first = openAccountDb({ accountDir: dir, now: () => 1000 })
+    first.connection.prepare("UPDATE guide SET enabled = 1, updated_at = created_at WHERE id = 'guide-default'").run()
+    first.connection.prepare("UPDATE account_meta SET value = '2' WHERE key = 'schema.version'").run()
+    first.close()
+    const second = openAccountDb({ accountDir: dir, now: () => 2000 })
+    try {
+      expect(second.meta('schema.version')).toBe('3')
+      expect(second.listGuide()[0]).toMatchObject({ id: 'guide-default', enabled: false })
+    } finally {
+      second.close()
+    }
+
+    const custom = openAccountDb({ accountDir: dir, now: () => 3000 })
+    custom.saveGuide({ id: 'guide-default', title: '自己改过', description: '保留', enabled: true })
+    custom.connection.prepare("UPDATE account_meta SET value = '2' WHERE key = 'schema.version'").run()
+    custom.close()
+    const third = openAccountDb({ accountDir: dir, now: () => 4000 })
+    try {
+      expect(third.listGuide()[0]).toMatchObject({ title: '自己改过', enabled: true })
+    } finally {
+      third.close()
     }
   })
 
@@ -215,7 +241,7 @@ describe('local account database', () => {
 
     const db = openAccountDb({ accountDir: dir, now: () => 3000 })
     try {
-      expect(db.meta('schema.version')).toBe('2')
+      expect(db.meta('schema.version')).toBe('3')
       expect(db.findUser('old@example.com')).toMatchObject({ status: 'active', projectId: 'user-old-12345678', lastLogin: 20 })
       expect(db.getConfigText('smtp.user')).toBe('old@qq.com')
       expect(db.listAllowedUsers()).toEqual([])

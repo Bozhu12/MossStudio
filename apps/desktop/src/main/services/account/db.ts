@@ -174,6 +174,14 @@ export class AccountDatabase {
       version = 2
       this.setMeta('schema.version', String(version))
     }
+    if (version < 3) {
+      // The seeded guide is off by default; an untouched seed from an older build is turned off too.
+      this.connection
+        .prepare("UPDATE guide SET enabled = 0, updated_at = ? WHERE id = 'guide-default' AND created_at = updated_at")
+        .run(this.now())
+      version = 3
+      this.setMeta('schema.version', String(version))
+    }
   }
 
   /** Idempotent seed: missing config keys are added, existing values are kept. */
@@ -192,7 +200,7 @@ export class AccountDatabase {
         this.connection
           .prepare(
             `INSERT INTO guide (id, title, description, enabled, image_path, image_name, image_width, image_height, image_size, image_updated_at, created_at, updated_at)
-             VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             GUIDE_SEED.id,
