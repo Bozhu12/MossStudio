@@ -67,15 +67,15 @@ afterEach(() => {
 })
 
 describe('shootStore', () => {
-  it('defaults to the standard recipe: 20 steps / CFG 3 / 832x1216 portrait, draft off', () => {
+  it('defaults to the standard recipe: 24 steps / CFG 3 / 896x1152 portrait, draft off', () => {
     const recipe = defaultShootRecipe()
     expect(recipe.draft).toBe(false)
-    expect(recipe.size).toEqual({ width: 832, height: 1216 })
+    expect(recipe.size).toEqual({ width: 896, height: 1152 })
     const expanded = expandRecipe({ ...recipe, portraits: [portraitA] })
-    expect(expanded.tasks[0]!.request.steps).toBe(20)
+    expect(expanded.tasks[0]!.request.steps).toBe(24)
     expect(expanded.tasks[0]!.request.cfg).toBe(3)
-    expect(expanded.tasks[0]!.request.width).toBe(832)
-    expect(expanded.tasks[0]!.request.height).toBe(1216)
+    expect(expanded.tasks[0]!.request.width).toBe(896)
+    expect(expanded.tasks[0]!.request.height).toBe(1152)
   })
 
   it('expands 1 portrait x 2 outfits x 2 styles into 4 tasks and defaults to the first style preset', () => {

@@ -53,8 +53,8 @@ import {
 export const SHOOT_SAVE_THROTTLE_MS = 800
 /** Draft is an explicit opt-in: 832x832 square, 8 steps / CFG 1. */
 export const DRAFT_SIZE = { width: 832, height: 832 } as const
-/** Default standard portrait size: 832x1216 (2:3), 20 steps / CFG 3. */
-export const FULL_SIZE = { width: 832, height: 1216 } as const
+/** Default standard portrait size: 896x1152 (16-multiple, slightly wider for full-body seated poses), 24 steps / CFG 3. */
+export const FULL_SIZE = { width: 896, height: 1152 } as const
 export const LARGE_SIZE = { width: 1024, height: 1216 } as const
 
 const RECIPE_STORAGE_KEY = 'mossstudio.shoot.recipe.v1'

@@ -17,12 +17,13 @@ export { MAX_BATCH_TASKS }
 export const SOFT_BATCH_TASKS = 24
 
 /**
- * Standard (default) sampling matches Studio's 标准 preset (20 steps, CFG 3); draft is an explicit
+ * Standard (default) sampling matches Studio's 标准 preset (24 steps, CFG 3); draft is an explicit
  * user toggle and matches Studio's 快速 preset (8 steps, CFG 1). Draft output is a rough sketch
- * with washed-out background, so the default recipe never turns it on.
+ * with washed-out background, so the default recipe never turns it on. 24 steps stays inside the
+ * measured 20–28 sweet spot (CFG >= 5 over-saturates and worsens limbs on INT8 models).
  */
 export const DRAFT_PARAMS = { steps: 8, cfg: 1 } as const
-export const FULL_PARAMS = { steps: 20, cfg: 3 } as const
+export const FULL_PARAMS = { steps: 24, cfg: 3 } as const
 
 export interface ExpandRecipeOptions {
   batchId?: string

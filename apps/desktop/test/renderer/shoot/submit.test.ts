@@ -116,7 +116,7 @@ describe('shoot taskRequest', () => {
     const draft = recipe()
     const fullRecipe = recipe({ draft: false })
     expect(expandRecipe(draft).tasks[0]!.request.steps).toBe(8)
-    expect(expandRecipe(fullRecipe).tasks[0]!.request.steps).toBe(20)
+    expect(expandRecipe(fullRecipe).tasks[0]!.request.steps).toBe(24)
     expect(editAdapterFor(catalog)).toBeNull()
     const withEdit = {
       ...catalog,

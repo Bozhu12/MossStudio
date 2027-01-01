@@ -32,30 +32,35 @@ describe('compileShootPrompt four-part prompt', () => {
   it('writes portrait / outfit / pose / style / framing lines in order and ends with 无文字水印', () => {
     const compiled = compileShootPrompt(combo(), { extraPrompt: '午后暖光' })
     const lines = compiled.prompt.split('\n')
-    expect(lines).toHaveLength(6)
-    expect(lines[0]).toMatch(/^人物：/)
-    expect(lines[0]).toContain('脸型')
-    expect(lines[0]).toContain('五官')
-    expect(lines[0]).toContain('发型')
-    expect(lines[0]).toContain('肤色')
-    expect(lines[0]).toContain('一致')
-    expect(lines[1]).toMatch(/^服装：/)
-    expect(lines[1]).toContain('整套')
-    expect(lines[1]).toContain('配饰')
-    expect(lines[2]).toMatch(/^姿势：/)
-    expect(lines[2]).toContain('双手插兜站立')
-    expect(lines[2]).toContain('镜头角度')
-    expect(lines[3]).toMatch(/^风格：/)
-    expect(lines[3]).toContain('写实摄影，自然光影')
-    expect(lines[3]).toContain('午后暖光')
-    expect(lines[4]).toMatch(/^画面：/)
-    expect(lines[4]).toContain('四肢与手指完整自然')
-    expect(lines[4]).toContain('不出现人台')
+    expect(lines[0]).toMatch(/^出片要求：/)
+    expect(lines).toHaveLength(7)
+    expect(lines[1]).toMatch(/^人物：/)
+    expect(lines[1]).toContain('脸型')
+    expect(lines[1]).toContain('五官')
+    expect(lines[1]).toContain('发型')
+    expect(lines[1]).toContain('肤色')
+    expect(lines[1]).toContain('一致')
+    expect(lines[2]).toMatch(/^服装：/)
+    expect(lines[2]).toContain('整套')
+    expect(lines[2]).toContain('配饰')
+    expect(lines[3]).toMatch(/^姿势：/)
+    expect(lines[3]).toContain('双手插兜站立')
+    expect(lines[3]).toContain('镜头角度')
+    expect(lines[3]).toContain('手指自然分开')
+    expect(lines[4]).toMatch(/^风格：/)
+    expect(lines[4]).toContain('写实摄影，自然光影')
+    expect(lines[4]).toContain('午后暖光')
+    expect(lines[5]).toMatch(/^画面：/)
+    expect(lines[5]).toContain('远景全身构图')
+    expect(lines[5]).toContain('双脚与鞋完整可见')
+    expect(lines[5]).toContain('不出现人台')
     expect(compiled.prompt.endsWith('无文字水印')).toBe(true)
     expect(compiled.negative).toContain('塑料皮肤')
     expect(compiled.negative).toContain('水印')
     expect(compiled.negative).toContain('多余肢体')
-    expect(compiled.negative).toContain('多手指')
+    expect(compiled.negative).toContain('多指')
+    expect(compiled.negative).toContain('手指粘连')
+    expect(compiled.negative).toContain('多余手臂')
     expect(compiled.negative).toContain('服装人台')
   })
 
@@ -67,7 +72,7 @@ describe('compileShootPrompt four-part prompt', () => {
     expect(compileShootPrompt(combo({ pose: undefined })).prompt).toContain('平视镜头角度')
   })
 
-  it('adds a colour-matched top hint when the outfit metadata lists no upper garment', () => {
+  it('adds a colour-matched top hint and a per-item visible checklist when metadata lists only bottoms and accessories', () => {
     const incomplete = compileShootPrompt(
       combo({
         outfit: asset('spr-0166', {
@@ -77,9 +82,35 @@ describe('compileShootPrompt four-part prompt', () => {
       }),
     )
     expect(incomplete.prompt).toContain('上装为蓝色上衣')
-    expect(incomplete.prompt).toContain('必须完整画出以上每件单品')
+    expect(incomplete.prompt).toContain('服装单品清单')
+    expect(incomplete.prompt).toContain('- 上装：蓝色上衣（完整可见）')
+    expect(incomplete.prompt).toContain('- 下装：蓝色灰色牛仔牛仔裤（完整可见）')
+    expect(incomplete.prompt).toContain('- 腰带：腰带（系在腰间，清晰可见）')
+    expect(incomplete.prompt).toContain('- 鞋：黑色乐福鞋（双脚与鞋完整可见，不裁切）')
+    expect(incomplete.prompt).toContain('- 包：皮质包（完整入镜，不被遮挡或裁出画面）')
+    // Required order: top -> bottom -> belt -> shoes -> bag.
+    const checklist = incomplete.prompt.split('\n').filter((line) => line.startsWith('- '))
+    expect(checklist.map((line) => `${line.slice(2).split('：')[0]}：`)).toEqual(['上装：', '下装：', '腰带：', '鞋：', '包：'])
     const complete = compileShootPrompt(combo())
     expect(complete.prompt).not.toContain('上装为')
+  })
+
+  it('uses curated structured outfit items for spr-0166 (grey-blue slant-neck long sleeve + grey cargo jeans)', () => {
+    const curated = compileShootPrompt(
+      combo({
+        outfit: asset('spr-0166', {
+          sourceId: 'gia-costumes',
+          name: '蓝色灰色牛仔牛仔裤・腰带・黑色乐福鞋・皮质包',
+          tags: ['蓝色', '灰色', '牛仔', '牛仔裤', '腰带', '黑色', '乐福鞋', '皮质', '包'],
+        }),
+      }),
+    )
+    expect(curated.prompt).toContain('- 上装：灰蓝色斜领长袖上衣，棉质针织，贴合上身（完整可见）')
+    expect(curated.prompt).toContain('- 下装：灰色多袋宽腿牛仔裤，牛仔布，裤腰系腰带（完整可见）')
+    expect(curated.prompt).toContain('- 腰带：黑色皮质腰带，系在裤腰上（系在腰间，清晰可见）')
+    expect(curated.prompt).toContain('- 鞋：黑色皮质乐福鞋，双脚穿着（双脚与鞋完整可见，不裁切）')
+    expect(curated.prompt).toContain('- 包：黑色皮质单肩包，放在人物身侧地面（完整入镜，不被遮挡或裁出画面）')
+    expect(curated.prompt).not.toContain('上装为蓝色上衣')
   })
 
   it('describes text-only portraits (随机捏人) with their appearance text and keeps full outfit defaults without outfit', () => {
@@ -120,7 +151,7 @@ describe('compileShootPrompt reference allocation', () => {
     expect(compiled.visionReferences.paths).toEqual(['/project/assets/p1.png'])
     expect(compiled.visionReferences.weight).toBeUndefined()
     expect(compiled.visionBudget.map((item) => item.role)).toEqual(['portrait'])
-    expect(compiled.prompt.split('\n')[3]).toBe('风格：写实摄影，自然光影')
+    expect(compiled.prompt.split('\n')[4]).toBe('风格：写实摄影，自然光影')
   })
 
   it('adds the chosen style sample as the next vision slot without changing the portrait slot', () => {
@@ -132,7 +163,7 @@ describe('compileShootPrompt reference allocation', () => {
       { role: 'portrait', path: '/project/assets/p1.png', maxPixels: PORTRAIT_MAX_PIXELS },
       { role: 'style', path: stylePath, maxPixels: REFERENCE_MAX_PIXELS },
     ])
-    expect(compiled.prompt.split('\n')[3]).toContain('画风、色彩与笔触参考所选风格样片')
+    expect(compiled.prompt.split('\n')[4]).toContain('画风、色彩与笔触参考所选风格样片')
     expect(compiled.visionReferences.weight).toBeUndefined()
     expect(compiled.references).toBeUndefined()
 
