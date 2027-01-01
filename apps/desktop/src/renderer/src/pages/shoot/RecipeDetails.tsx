@@ -3,7 +3,7 @@ import type { ShootTask, ShootRecipe } from '@shared/shoot'
 import type { Catalog, EngineFeatures } from '@shared/types'
 import { dimensions, strength } from '../../lib/format'
 import { resolveBundle } from '../studio/readiness'
-import { editAdapterFor, preferredBundleId } from './submit'
+import { clampShootStrength, editAdapterFor, preferredBundleId } from './submit'
 
 const ROLE_LABELS: Record<'portrait' | 'outfit' | 'pose' | 'style', string> = {
   portrait: '人像',
@@ -44,7 +44,9 @@ export function RecipeDetails({
     extraPrompt: recipe.extraPrompt,
   })
   const model = resolveBundle(catalog, undefined, preferredBundleId()).bundle
-  const weight = compiled.visionReferences.weight ?? 1
+  // Mirror taskRequest: with visionGuidance the slider value (including > 1) is sent as weight;
+  // without it only a compiled weight < 1 survives, otherwise the engine default 1 applies.
+  const weight = features?.visionGuidance === true ? clampShootStrength(recipe.portraitStrength) : (compiled.visionReferences.weight ?? 1)
   const references = compiled.visionBudget
 
   return (

@@ -103,9 +103,9 @@ describe('expandRecipe', () => {
     expect(shootRecipeSchema.safeParse(recipe).success).toBe(true)
   })
 
-  it('uses standard 20-step CFG 3 parameters unless draft is explicitly on', () => {
+  it('uses standard 24-step CFG 3 parameters unless draft is explicitly on', () => {
     const standard = expandRecipe(makeRecipe({ draft: false, portraits: [asset('p1')] }))
-    expect(standard.tasks[0]!.request.steps).toBe(20)
+    expect(standard.tasks[0]!.request.steps).toBe(24)
     expect(standard.tasks[0]!.request.cfg).toBe(3)
     expect(standard.tasks[0]!.request.width).toBe(1024)
     expect(standard.tasks[0]!.request.height).toBe(1024)
