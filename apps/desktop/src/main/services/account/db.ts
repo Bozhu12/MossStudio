@@ -5,12 +5,12 @@
  * guide, allowed_users (the admin's email whitelist).
  */
 import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { normalizeEmail, type AccountStatus } from '@shared/account'
 import { paths } from '../../lib/paths'
 import { CONFIG_SEEDS, getConfigText, type ConfigRecord } from './config'
-import { removeGuideImage, seedGuideImage, type GuideImageMeta } from './guide'
+import { removeGuideImage, SEED_GUIDE_FILE_NAME, seedGuideImage, type GuideImageMeta } from './guide'
 
 export interface UserRecord {
   email: string
@@ -176,9 +176,20 @@ export class AccountDatabase {
     }
     if (version < 3) {
       // The seeded guide is off by default; an untouched seed from an older build is turned off too.
-      this.connection
-        .prepare("UPDATE guide SET enabled = 0, updated_at = ? WHERE id = 'guide-default' AND created_at = updated_at")
-        .run(this.now())
+      // Timestamps alone can collide with an edit made in the same instant, so also require the default content.
+      const seed = this.connection
+        .prepare("SELECT title, description, image_path, created_at, updated_at FROM guide WHERE id = 'guide-default'")
+        .get() as { title?: unknown; description?: unknown; image_path?: unknown; created_at?: unknown; updated_at?: unknown } | undefined
+      const defaultImage = seed ? asString(seed.image_path) : ''
+      const untouched =
+        seed !== undefined &&
+        seed.created_at === seed.updated_at &&
+        asString(seed.title) === GUIDE_SEED.title &&
+        asString(seed.description) === GUIDE_SEED.description &&
+        (defaultImage === '' || basename(defaultImage) === SEED_GUIDE_FILE_NAME)
+      if (untouched) {
+        this.connection.prepare("UPDATE guide SET enabled = 0, updated_at = ? WHERE id = 'guide-default'").run(this.now())
+      }
       version = 3
       this.setMeta('schema.version', String(version))
     }

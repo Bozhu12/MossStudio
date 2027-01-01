@@ -320,6 +320,7 @@ function UsersTab(): React.JSX.Element {
 function ConfigTab(): React.JSX.Element {
   const toast = useToast()
   const [guideOpen, setGuideOpen] = useState(false)
+  const [guide, setGuide] = useState<AdminGuideRecord[] | null>(null)
   const [entries, setEntries] = useState<AdminConfigEntry[] | null>(null)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState<string | null>(null)
@@ -328,7 +329,9 @@ function ConfigTab(): React.JSX.Element {
   const load = useCallback(async () => {
     setError(null)
     try {
-      setEntries(await call<AdminConfigEntry[]>(Ipc.adminConfig))
+      const [config, records] = await Promise.all([call<AdminConfigEntry[]>(Ipc.adminConfig), call<AdminGuideRecord[]>(Ipc.adminGuide)])
+      setEntries(config)
+      setGuide(records)
     } catch (caught) {
       setError(errorText(caught))
     }
@@ -431,7 +434,16 @@ function ConfigTab(): React.JSX.Element {
           </Group>
         ) : null}
       </Section>
-      <Section title="引导内容（已停用）" description="登录页默认不再显示引导内容；需要恢复时展开这里，启用或编辑一条引导。">
+      <Section
+        title={
+          guide === null
+            ? '引导内容'
+            : guide.some((record) => record.enabled)
+              ? `引导内容（已启用 ${guide.filter((record) => record.enabled).length} 条）`
+              : '引导内容（已停用）'
+        }
+        description="登录页默认不再显示引导内容；需要恢复时展开这里，启用或编辑一条引导。"
+      >
         <Group>
           <div className="flex flex-col gap-3 p-4">
             <div className="flex items-center justify-between gap-4">
@@ -440,7 +452,7 @@ function ConfigTab(): React.JSX.Element {
                 {guideOpen ? '收起引导内容' : '展开引导内容'}
               </Button>
             </div>
-            {guideOpen ? <GuideTab /> : null}
+            {guideOpen ? <GuideTab onRecordsChange={setGuide} /> : null}
           </div>
         </Group>
       </Section>
@@ -448,7 +460,7 @@ function ConfigTab(): React.JSX.Element {
   )
 }
 
-function GuideTab(): React.JSX.Element {
+function GuideTab({ onRecordsChange }: { onRecordsChange?: (records: AdminGuideRecord[]) => void }): React.JSX.Element {
   const toast = useToast()
   const [records, setRecords] = useState<AdminGuideRecord[] | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -473,12 +485,13 @@ function GuideTab(): React.JSX.Element {
     try {
       const list = await call<AdminGuideRecord[]>(Ipc.adminGuide)
       setRecords(list)
+      onRecordsChange?.(list)
       const preferred = list.find((record) => record.recordId === selectedRef.current) ?? list[0] ?? null
       choose(preferred)
     } catch (caught) {
       setError(errorText(caught))
     }
-  }, [choose])
+  }, [choose, onRecordsChange])
 
   useEffect(() => {
     void load()
@@ -496,11 +509,11 @@ function GuideTab(): React.JSX.Element {
         description,
         enabled,
       })
-      setRecords((previous) => {
-        const list = previous ?? []
-        const exists = list.some((record) => record.recordId === saved.recordId)
-        return exists ? list.map((record) => (record.recordId === saved.recordId ? saved : record)) : [...list, saved]
-      })
+      const current = records ?? []
+      const exists = current.some((record) => record.recordId === saved.recordId)
+      const list = exists ? current.map((record) => (record.recordId === saved.recordId ? saved : record)) : [...current, saved]
+      setRecords(list)
+      onRecordsChange?.(list)
       setSelectedId(saved.recordId)
       selectedRef.current = saved.recordId
       toast.push('引导内容已保存', 'success')
@@ -519,7 +532,9 @@ function GuideTab(): React.JSX.Element {
       if (!path) return
       setUploading(true)
       const updated = await call<AdminGuideRecord>(Ipc.adminGuideUpload, { recordId: selectedId, path })
-      setRecords((previous) => (previous ?? []).map((record) => (record.recordId === updated.recordId ? updated : record)))
+      const list = (records ?? []).map((record) => (record.recordId === updated.recordId ? updated : record))
+      setRecords(list)
+      onRecordsChange?.(list)
       toast.push('引导图已上传', 'success')
     } catch (caught) {
       setError(errorText(caught))

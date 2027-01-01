@@ -303,6 +303,7 @@ describe('account login and admin', () => {
     await page.getByRole('button', { name: '本机管理设置' }).click()
     await expect.poll(() => page.getByRole('heading', { name: '管理' }).isVisible()).toBe(true)
     await page.getByRole('tab', { name: '系统配置' }).click()
+    await expect.poll(() => page.getByText('引导内容（已停用）').isVisible()).toBe(true)
     expect(await page.getByLabel('标题').count()).toBe(0)
     await page.getByRole('button', { name: '展开引导内容' }).click()
     await expect.poll(() => page.getByLabel('标题').inputValue()).toBe('登录与首次出片引导')
@@ -314,9 +315,40 @@ describe('account login and admin', () => {
     await page.getByRole('button', { name: '保存', exact: true }).click()
     await expect.poll(() => page.evaluate(() => (window.__mock.state.account as MockAccountState).guide[0]?.enabled)).toBe(true)
     await expect.poll(() => page.evaluate(() => (window.__mock.state.account as MockAccountState).guide[0]?.title)).toBe('恢复的引导')
+    await expect.poll(() => page.getByText('引导内容（已启用 1 条）').isVisible()).toBe(true)
 
     await page.getByRole('button', { name: '返回登录' }).click()
     await expect.poll(() => page.getByRole('heading', { name: '登录 MossStudio' }).isVisible()).toBe(true)
     await expect.poll(() => page.locator('[data-login-guide-title]').textContent()).toContain('恢复的引导')
+  })
+  it('opens a fresh install on Login without a guide, then 本机使用（免登录） lands on the Studio without any wizard', async () => {
+    const page = await app.open({ scenario: 'firstRun', route: '/studio', theme: 'light', defer: true })
+    await page.evaluate(() => {
+      // Fresh data root: no account session, default guide disabled, diagnostics consent still unanswered, onboarding pending.
+      window.__mock.state.account.session = {
+        authenticated: false,
+        email: null,
+        isAdmin: true,
+        owner: true,
+        projectId: null,
+        machineCode: '',
+        configError: null,
+      }
+      window.__mock.state.settings.diagnosticsConsentAsked = false
+    })
+    await app.start()
+    await expect.poll(() => page.getByRole('heading', { name: '登录 MossStudio' }).isVisible()).toBe(true)
+    expect(await page.getByRole('button', { name: '本机使用（免登录）' }).isVisible()).toBe(true)
+    expect(await page.locator('[data-login-guide]').count()).toBe(0)
+    expect(await page.getByText('新手指引').count()).toBe(0)
+
+    await page.getByRole('button', { name: '本机使用（免登录）' }).click()
+    // The desktop's own first-launch diagnostics consent may appear, but never the onboarding guide or wizard.
+    await expect.poll(() => page.getByText('帮助我们改进 MossStudio').isVisible(), { timeout: 8_000 }).toBe(true)
+    await page.getByRole('button', { name: '全部关闭' }).click()
+    await expect.poll(() => rail(page).isVisible(), { timeout: 8_000 }).toBe(true)
+    expect(await page.locator('[data-project-switcher]').isVisible()).toBe(true)
+    expect(await page.evaluate(() => window.location.hash)).not.toContain('/setup')
+    expect(await page.locator('[data-login-guide]').count()).toBe(0)
   })
 })

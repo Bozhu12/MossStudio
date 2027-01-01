@@ -67,6 +67,16 @@ describe('local account service: login, projects and admin backend', () => {
     await expect(service.startLogin({ email: 'user@example.com' })).rejects.toMatchObject({ code: 'E_ACCOUNT_CONFIG' })
   })
 
+  it('starts a fresh data root signed out with no guide, then lets the owner enter locally into the creation project', async () => {
+    const { service } = setup()
+    expect(await service.status()).toMatchObject({ authenticated: false, owner: true, isAdmin: true })
+    expect(await service.latestGuide()).toBeNull()
+    const session = await service.useLocalOwner()
+    expect(session).toMatchObject({ authenticated: true, owner: true, isAdmin: true })
+    expect(session.projectId).toBeTruthy()
+    expect(await service.status()).toMatchObject({ authenticated: true, owner: true, projectId: session.projectId })
+  })
+
   it('walks a new user through code login, activation, one-person-one-project and auto-login', async () => {
     const { sent, service, serviceFor, accountDir } = setup()
     await service.adminSaveConfig({ key: 'smtp.user', value: 'sender@example.com' })

@@ -123,6 +123,23 @@ describe('local account database', () => {
     }
   })
 
+  it('keeps a customized guide enabled during the v3 migration even when its timestamps are equal', () => {
+    const dir = join(tempDir(), 'same-clock-account')
+    const first = openAccountDb({ accountDir: dir, now: () => 1000 })
+    first.saveGuide({ id: 'guide-default', title: '同一毫秒改过', description: '保留', enabled: true })
+    // Force the column timestamps to collide, as an edit in the same instant would.
+    first.connection.prepare("UPDATE guide SET created_at = updated_at WHERE id = 'guide-default'").run()
+    first.connection.prepare("UPDATE account_meta SET value = '2' WHERE key = 'schema.version'").run()
+    first.close()
+    const migrated = openAccountDb({ accountDir: dir, now: () => 2000 })
+    try {
+      expect(migrated.meta('schema.version')).toBe('3')
+      expect(migrated.listGuide()[0]).toMatchObject({ title: '同一毫秒改过', description: '保留', enabled: true })
+    } finally {
+      migrated.close()
+    }
+  })
+
   it('seeds the guide image by copying the source into the account guide folder and reading its metadata', () => {
     const dir = accountDir()
     const source = join(tempDir(), 'onboarding.png')
