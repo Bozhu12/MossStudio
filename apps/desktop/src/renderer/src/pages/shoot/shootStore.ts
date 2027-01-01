@@ -51,8 +51,11 @@ import {
  */
 
 export const SHOOT_SAVE_THROTTLE_MS = 800
+/** Draft is an explicit opt-in: 832x832 square, 8 steps / CFG 1. */
 export const DRAFT_SIZE = { width: 832, height: 832 } as const
-export const FULL_SIZE = { width: 1024, height: 1024 } as const
+/** Default standard portrait size: 832x1216 (2:3), 20 steps / CFG 3. */
+export const FULL_SIZE = { width: 832, height: 1216 } as const
+export const LARGE_SIZE = { width: 1024, height: 1216 } as const
 
 const RECIPE_STORAGE_KEY = 'mossstudio.shoot.recipe.v1'
 const PROJECT_STORAGE_KEY = 'mossstudio.shoot.projectId'
@@ -66,8 +69,8 @@ export function defaultShootRecipe(): ShootRecipe {
     poses: [],
     styleIds: [DEFAULT_STYLE_PRESET_ID],
     copies: 1,
-    draft: true,
-    size: { ...DRAFT_SIZE },
+    draft: false,
+    size: { ...FULL_SIZE },
     portraitStrength: 1,
     extraPrompt: '',
   }

@@ -16,7 +16,11 @@ export { MAX_BATCH_TASKS }
 /** Above this combination count the combo bar warns about wait time (design 2.4 / 9 #4). */
 export const SOFT_BATCH_TASKS = 24
 
-/** Draft matches Studio's 快速 preset (8 steps, CFG 1); non-draft matches 标准 (20 steps, CFG 3). */
+/**
+ * Standard (default) sampling matches Studio's 标准 preset (20 steps, CFG 3); draft is an explicit
+ * user toggle and matches Studio's 快速 preset (8 steps, CFG 1). Draft output is a rough sketch
+ * with washed-out background, so the default recipe never turns it on.
+ */
 export const DRAFT_PARAMS = { steps: 8, cfg: 1 } as const
 export const FULL_PARAMS = { steps: 20, cfg: 3 } as const
 

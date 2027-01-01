@@ -29,10 +29,10 @@ function combo(patch: Partial<ShootCombo> = {}): ShootCombo {
 }
 
 describe('compileShootPrompt four-part prompt', () => {
-  it('writes portrait / outfit / pose / style lines in order and ends with 无文字水印', () => {
+  it('writes portrait / outfit / pose / style / framing lines in order and ends with 无文字水印', () => {
     const compiled = compileShootPrompt(combo(), { extraPrompt: '午后暖光' })
     const lines = compiled.prompt.split('\n')
-    expect(lines).toHaveLength(5)
+    expect(lines).toHaveLength(6)
     expect(lines[0]).toMatch(/^人物：/)
     expect(lines[0]).toContain('脸型')
     expect(lines[0]).toContain('五官')
@@ -48,14 +48,38 @@ describe('compileShootPrompt four-part prompt', () => {
     expect(lines[3]).toMatch(/^风格：/)
     expect(lines[3]).toContain('写实摄影，自然光影')
     expect(lines[3]).toContain('午后暖光')
+    expect(lines[4]).toMatch(/^画面：/)
+    expect(lines[4]).toContain('四肢与手指完整自然')
+    expect(lines[4]).toContain('不出现人台')
     expect(compiled.prompt.endsWith('无文字水印')).toBe(true)
     expect(compiled.negative).toContain('塑料皮肤')
     expect(compiled.negative).toContain('水印')
+    expect(compiled.negative).toContain('多余肢体')
+    expect(compiled.negative).toContain('多手指')
+    expect(compiled.negative).toContain('服装人台')
   })
 
-  it('uses camera keywords from the pose description and a full-body default otherwise', () => {
+  it('uses the pose description, then the pose asset name, then the full-body default; never references a pose picture', () => {
     expect(compileShootPrompt(combo({ pose: { description: '背影回眸' } })).prompt).toContain('背面镜头角度')
+    const nameOnly = compileShootPrompt(combo({ pose: { description: '', asset: asset('pose1', { name: '坐姿・后仰坐' }) } }))
+    expect(nameOnly.prompt).toContain('坐姿・后仰坐')
+    expect(nameOnly.prompt).not.toContain('参考姿势图')
     expect(compileShootPrompt(combo({ pose: undefined })).prompt).toContain('平视镜头角度')
+  })
+
+  it('adds a colour-matched top hint when the outfit metadata lists no upper garment', () => {
+    const incomplete = compileShootPrompt(
+      combo({
+        outfit: asset('spr-0166', {
+          name: '蓝色灰色牛仔牛仔裤・腰带・黑色乐福鞋・皮质包',
+          tags: ['服装', '蓝色', '灰色', '牛仔', '牛仔裤', '腰带', '黑色', '乐福鞋', '皮质', '包'],
+        }),
+      }),
+    )
+    expect(incomplete.prompt).toContain('上装为蓝色上衣')
+    expect(incomplete.prompt).toContain('必须完整画出以上每件单品')
+    const complete = compileShootPrompt(combo())
+    expect(complete.prompt).not.toContain('上装为')
   })
 
   it('describes text-only portraits (随机捏人) with their appearance text and keeps full outfit defaults without outfit', () => {
@@ -72,49 +96,40 @@ describe('compileShootPrompt four-part prompt', () => {
   })
 })
 
-describe('compileShootPrompt reference allocation (design 3.6)', () => {
-  it('default scene puts portrait + outfit + pose references into visionReferences (<=3), never references', () => {
+describe('compileShootPrompt reference allocation', () => {
+  it('puts only the portrait into visionReferences; outfit mannequin and pose doll never enter', () => {
     const compiled = compileShootPrompt(combo())
-    expect(compiled.visionReferences.paths).toEqual(['/project/assets/p1.png', '/project/assets/o1.png', '/project/assets/pose1.png'])
+    expect(compiled.visionReferences.paths).toEqual(['/project/assets/p1.png'])
     expect(compiled.references).toBeUndefined()
-    expect(compiled.visionBudget).toEqual([
-      { role: 'portrait', path: '/project/assets/p1.png', maxPixels: PORTRAIT_MAX_PIXELS },
-      { role: 'outfit', path: '/project/assets/o1.png', maxPixels: REFERENCE_MAX_PIXELS },
-      { role: 'pose', path: '/project/assets/pose1.png', maxPixels: REFERENCE_MAX_PIXELS },
-    ])
+    expect(compiled.visionBudget).toEqual([{ role: 'portrait', path: '/project/assets/p1.png', maxPixels: PORTRAIT_MAX_PIXELS }])
     expect(compiled.visionReferences.maxPixels).toBe(100_000)
     expect(PORTRAIT_MAX_PIXELS).toBe(100_000)
     expect(REFERENCE_MAX_PIXELS).toBe(50_000)
+    expect(compiled.notes.join('')).toContain('服装图（含人台）不再作为图像参考送入')
+    expect(compiled.notes.join('')).toContain('姿势控制暂不支持')
   })
 
-  it('never puts more than 3 images into the default vision pool (4th slot stays free)', () => {
+  it('never puts more than 1 default image into the default vision pool (style sample may take the next slot)', () => {
     const compiled = compileShootPrompt(combo(), { editAdapter: null })
-    expect(compiled.visionReferences.paths.length).toBeLessThanOrEqual(3)
+    expect(compiled.visionReferences.paths).toHaveLength(1)
     expect(compiled.visionReferences.paths[0]).toBe('/project/assets/p1.png')
   })
 
   it('leaves prompt, slots and strength unchanged when no style sample is selected', () => {
     const compiled = compileShootPrompt(combo(), { features: features() })
-    expect(compiled.visionReferences.paths).toEqual(['/project/assets/p1.png', '/project/assets/o1.png', '/project/assets/pose1.png'])
+    expect(compiled.visionReferences.paths).toEqual(['/project/assets/p1.png'])
     expect(compiled.visionReferences.weight).toBeUndefined()
-    expect(compiled.visionBudget.map((item) => item.role)).toEqual(['portrait', 'outfit', 'pose'])
+    expect(compiled.visionBudget.map((item) => item.role)).toEqual(['portrait'])
     expect(compiled.prompt.split('\n')[3]).toBe('风格：写实摄影，自然光影')
   })
 
-  it('adds the chosen style sample as the 4th vision slot without changing portrait/outfit/pose slots', () => {
+  it('adds the chosen style sample as the next vision slot without changing the portrait slot', () => {
     const stylePath = '/data/shoot/styles/realistic/images/img-0002.png'
     const styleReference = { styleId: 'realistic', imageId: 'img-0002', path: stylePath, file: 'images/img-0002.png' }
     const compiled = compileShootPrompt(combo({ styleReference }), { features: features() })
-    expect(compiled.visionReferences.paths).toEqual([
-      '/project/assets/p1.png',
-      '/project/assets/o1.png',
-      '/project/assets/pose1.png',
-      stylePath,
-    ])
+    expect(compiled.visionReferences.paths).toEqual(['/project/assets/p1.png', stylePath])
     expect(compiled.visionBudget).toEqual([
       { role: 'portrait', path: '/project/assets/p1.png', maxPixels: PORTRAIT_MAX_PIXELS },
-      { role: 'outfit', path: '/project/assets/o1.png', maxPixels: REFERENCE_MAX_PIXELS },
-      { role: 'pose', path: '/project/assets/pose1.png', maxPixels: REFERENCE_MAX_PIXELS },
       { role: 'style', path: stylePath, maxPixels: REFERENCE_MAX_PIXELS },
     ])
     expect(compiled.prompt.split('\n')[3]).toContain('画风、色彩与笔触参考所选风格样片')
@@ -123,7 +138,7 @@ describe('compileShootPrompt reference allocation (design 3.6)', () => {
 
     // A sample belonging to another preset never rides with this combo.
     const mismatched = compileShootPrompt(combo({ styleReference: { ...styleReference, styleId: 'anime' } }))
-    expect(mismatched.visionReferences.paths).toHaveLength(3)
+    expect(mismatched.visionReferences.paths).toHaveLength(1)
   })
 
   it('keeps the style sample in the vision pool beside the portrait when an edit adapter drives references', () => {
@@ -131,7 +146,7 @@ describe('compileShootPrompt reference allocation (design 3.6)', () => {
     const styleReference = { styleId: 'realistic', imageId: 'img-0002', path: stylePath }
     const compiled = compileShootPrompt(combo({ styleReference }), { editAdapter: { id: 'edit-lora' } })
     expect(compiled.visionReferences.paths).toEqual(['/project/assets/p1.png', stylePath])
-    expect(compiled.references).toEqual({ paths: ['/project/assets/o1.png', '/project/assets/pose1.png'], maxEdge: 1024 })
+    expect(compiled.references).toBeUndefined()
   })
 
   it('drops the style sample with the other vision references when the engine lacks visionReferences support', () => {
@@ -141,13 +156,13 @@ describe('compileShootPrompt reference allocation (design 3.6)', () => {
     expect(compiled.notes.join('')).toContain('人物参考图')
   })
 
-  it('with an edit adapter puts portrait in visionReferences and outfit/pose in references, adding the adapter', () => {
+  it('with an edit adapter keeps only the portrait in visionReferences and sends no outfit/pose references', () => {
     const compiled = compileShootPrompt(combo({ style: { ...combo().style, lora: { id: 'style-lora', strength: 0.6 } } }), {
       editAdapter: { id: 'edit-lora', strength: 0.9 },
       referenceMaxEdge: 1280,
     })
     expect(compiled.visionReferences.paths).toEqual(['/project/assets/p1.png'])
-    expect(compiled.references).toEqual({ paths: ['/project/assets/o1.png', '/project/assets/pose1.png'], maxEdge: 1280 })
+    expect(compiled.references).toBeUndefined()
     expect(compiled.adapters).toEqual([
       { id: 'edit-lora', strength: 0.9 },
       { id: 'style-lora', strength: 0.6 },
@@ -165,8 +180,9 @@ describe('compileShootPrompt reference allocation (design 3.6)', () => {
     expect(unsupported.notes.join('')).toContain('人物参考图')
 
     const unknown = compileShootPrompt(combo(), { features: null })
-    expect(unknown.visionReferences.paths).toHaveLength(3)
-    expect(unknown.notes).toEqual([])
+    expect(unknown.visionReferences.paths).toEqual(['/project/assets/p1.png'])
+    expect(unknown.references).toBeUndefined()
+    expect(unknown.notes.join('')).toContain('姿势控制暂不支持')
   })
 
   it('degrades portrait weight below 1 to full strength when visionGuidance is missing', () => {
@@ -178,14 +194,14 @@ describe('compileShootPrompt reference allocation (design 3.6)', () => {
     expect(degraded.notes.join('')).toContain('参考强度')
   })
 
-  it('drops LoRA adapters with a note when the engine lacks lora support, and references when it lacks references', () => {
+  it('drops LoRA adapters with a note when the engine lacks lora support, still sending only the portrait reference', () => {
     const compiled = compileShootPrompt(combo({ style: { ...combo().style, lora: { id: 'style-lora', strength: 1 } } }), {
       editAdapter: { id: 'edit-lora' },
       features: features({ lora: false, references: false }),
     })
     expect(compiled.adapters).toEqual([])
     expect(compiled.references).toBeUndefined()
-    expect(compiled.notes.length).toBe(2)
+    expect(compiled.notes.join('')).toContain('LoRA')
     expect(compiled.visionReferences.paths).toEqual(['/project/assets/p1.png'])
   })
 })

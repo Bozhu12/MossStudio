@@ -103,6 +103,33 @@ describe('expandRecipe', () => {
     expect(shootRecipeSchema.safeParse(recipe).success).toBe(true)
   })
 
+  it('uses standard 20-step CFG 3 parameters unless draft is explicitly on', () => {
+    const standard = expandRecipe(makeRecipe({ draft: false, portraits: [asset('p1')] }))
+    expect(standard.tasks[0]!.request.steps).toBe(20)
+    expect(standard.tasks[0]!.request.cfg).toBe(3)
+    expect(standard.tasks[0]!.request.width).toBe(1024)
+    expect(standard.tasks[0]!.request.height).toBe(1024)
+
+    const draft = expandRecipe(makeRecipe({ draft: true, portraits: [asset('p1')] }))
+    expect(draft.tasks[0]!.request.steps).toBe(8)
+    expect(draft.tasks[0]!.request.cfg).toBe(1)
+  })
+
+  it('keeps outfit mannequin and pose doll pictures out of visionReferences in frozen tasks', () => {
+    const { tasks } = expandRecipe(
+      makeRecipe({
+        portraits: [asset('p1')],
+        outfits: [asset('o1')],
+        poses: [{ description: '坐姿', asset: asset('pose1') }],
+      }),
+    )
+    expect(tasks).toHaveLength(1)
+    expect(tasks[0]!.request.visionReferences.paths).toEqual(['/project/assets/p1.png'])
+    expect(tasks[0]!.request.references).toBeUndefined()
+    expect(tasks[0]!.request.prompt).toContain('坐姿')
+    expect(tasks[0]!.request.prompt).toContain('素材 o1')
+  })
+
   it('reports Chinese problems when portraits or styles are missing', () => {
     const noPortrait = expandRecipe(makeRecipe({ portraits: [] }))
     expect(noPortrait.tasks).toEqual([])

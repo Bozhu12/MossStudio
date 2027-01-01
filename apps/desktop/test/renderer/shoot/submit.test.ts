@@ -48,9 +48,10 @@ describe('shoot taskRequest', () => {
     expect(first.body['prompt']).toContain('服装：旗袍')
     expect(first.body['prompt']).toContain('双手插兜站立')
     expect(first.body['visionReferences']).toEqual({
-      paths: ['/project/assets/portrait.png', '/project/assets/outfit.png'],
+      paths: ['/project/assets/portrait.png'],
       maxPixels: 100_000,
     })
+    expect('references' in first.body).toBe(false)
     expect(first.body['seed']).not.toBe(second.body['seed'])
     expect(first.body['modelBinding']).toMatchObject({ bundleId: expect.any(String) })
   })

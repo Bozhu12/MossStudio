@@ -12,7 +12,13 @@ import type { ShootAssetIndexItem } from '@shared/types'
 import { createMockBackend, type MockBackend } from '../../mocks/backend'
 import { scenario } from '../../mocks/backend/scenarios'
 import { normalizeIndexReply } from '@renderer/pages/shoot/assets'
-import { SHOOT_SAVE_THROTTLE_MS, combinationTotal, flushShootSaves, useShootStore } from '@renderer/pages/shoot/shootStore'
+import {
+  SHOOT_SAVE_THROTTLE_MS,
+  combinationTotal,
+  defaultShootRecipe,
+  flushShootSaves,
+  useShootStore,
+} from '@renderer/pages/shoot/shootStore'
 import { useApp } from '@renderer/store'
 
 const portraitA: ShootAssetRef = { sourceId: 'anhao-portraits', assetId: 'p-extra', name: '林', rating: 'sfw' }
@@ -61,6 +67,17 @@ afterEach(() => {
 })
 
 describe('shootStore', () => {
+  it('defaults to the standard recipe: 20 steps / CFG 3 / 832x1216 portrait, draft off', () => {
+    const recipe = defaultShootRecipe()
+    expect(recipe.draft).toBe(false)
+    expect(recipe.size).toEqual({ width: 832, height: 1216 })
+    const expanded = expandRecipe({ ...recipe, portraits: [portraitA] })
+    expect(expanded.tasks[0]!.request.steps).toBe(20)
+    expect(expanded.tasks[0]!.request.cfg).toBe(3)
+    expect(expanded.tasks[0]!.request.width).toBe(832)
+    expect(expanded.tasks[0]!.request.height).toBe(1216)
+  })
+
   it('expands 1 portrait x 2 outfits x 2 styles into 4 tasks and defaults to the first style preset', () => {
     expect(useShootStore.getState().recipe.styleIds).toEqual([DEFAULT_STYLE_PRESET_ID])
     const store = useShootStore.getState()

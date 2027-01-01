@@ -1,19 +1,19 @@
 import { Shuffle, Sparkles } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { DEFAULT_CONCURRENCY } from '@shared/batchPolicy'
-import { estimateRemaining, expandRecipe, SHOOT_COPIES, type ShootCopies } from '@shared/shoot'
+import { DRAFT_PARAMS, estimateRemaining, expandRecipe, FULL_PARAMS, SHOOT_COPIES, type ShootCopies } from '@shared/shoot'
 import type { EngineFeatures } from '@shared/types'
 import { dimensions, eta, strength } from '../../lib/format'
 import { useApp } from '../../store'
 import { Advanced, Button, Field, Segmented, Select, Switch, Tag, Textarea, useToast } from '../../components/ui'
 import { Notice } from '../../components/common/Notice'
 import { SliderField } from '../studio/InputControls'
-import { DRAFT_SIZE, FULL_SIZE, combinationTotal, useShootStore } from './shootStore'
+import { DRAFT_SIZE, FULL_SIZE, LARGE_SIZE, combinationTotal, useShootStore } from './shootStore'
 import { editAdapterFor } from './submit'
+import { RecipeDetails } from './RecipeDetails'
 import type { ShootQueueRunner } from './useShootQueue'
 
-const EXTRA_SIZE = { width: 832, height: 1216 } as const
-const SIZE_OPTIONS = [DRAFT_SIZE, FULL_SIZE, EXTRA_SIZE]
+const SIZE_OPTIONS = [DRAFT_SIZE, FULL_SIZE, LARGE_SIZE]
 
 /** Combination count / draft / concurrency / ETA / advanced parameters / start button row. */
 export function ComboBar({ runner }: { runner: ShootQueueRunner }): React.JSX.Element {
@@ -30,6 +30,7 @@ export function ComboBar({ runner }: { runner: ShootQueueRunner }): React.JSX.El
   const [features, setFeatures] = useState<EngineFeatures | null>(null)
   const [starting, setStarting] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
 
   useEffect(() => {
     let alive = true
@@ -92,12 +93,11 @@ export function ComboBar({ runner }: { runner: ShootQueueRunner }): React.JSX.El
             </span>
           </div>
 
-          <label className="flex items-center gap-2 text-ui text-ink-2" title="草稿模式用更少步数和小尺寸先铺开组合，挑完再精修">
-            <Switch
-              checked={recipe.draft}
-              aria-label="草稿模式"
-              onCheckedChange={(draft) => updateRecipe({ draft, size: draft ? { ...DRAFT_SIZE } : { ...FULL_SIZE } })}
-            />
+          <label
+            className="flex items-center gap-2 text-ui text-ink-2"
+            title="草稿模式用 8 步 / CFG 1 快速铺开组合，成图偏草稿感；默认用 20 步 / CFG 3 标准参数，切换不会改动已选尺寸"
+          >
+            <Switch checked={recipe.draft} aria-label="草稿模式" onCheckedChange={(draft) => updateRecipe({ draft })} />
             草稿模式
           </label>
 
@@ -196,7 +196,14 @@ export function ComboBar({ runner }: { runner: ShootQueueRunner }): React.JSX.El
 
       {expanded.warnings.length ? <Notice tone="info">{expanded.warnings[0]}</Notice> : null}
       <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
-        {recipe.draft ? <Tag>草稿参数</Tag> : <Tag>标准参数</Tag>}
+        <Tag>
+          {recipe.draft
+            ? `草稿参数 · ${DRAFT_PARAMS.steps} 步 / CFG ${DRAFT_PARAMS.cfg}`
+            : `标准参数 · ${FULL_PARAMS.steps} 步 / CFG ${FULL_PARAMS.cfg}`}
+        </Tag>
+        <Button size="sm" aria-expanded={detailsOpen} onClick={() => setDetailsOpen((open) => !open)}>
+          {detailsOpen ? '收起配方详情' : '配方详情'}
+        </Button>
         {recipe.styleReference && recipe.styleIds.includes(recipe.styleReference.styleId) ? (
           <span data-combo-style-reference={recipe.styleReference.imageId}>
             <Tag>风格参考 {recipe.styleReference.imageId}</Tag>
@@ -204,6 +211,7 @@ export function ComboBar({ runner }: { runner: ShootQueueRunner }): React.JSX.El
         ) : null}
         {recipe.portraits.length === 0 ? <span className="text-caption text-ink-2">先选一张人像，或点「随机捏人」直接开始</span> : null}
       </div>
+      {detailsOpen ? <RecipeDetails recipe={recipe} tasks={expanded.tasks} features={features} catalog={catalog} /> : null}
     </div>
   )
 }
