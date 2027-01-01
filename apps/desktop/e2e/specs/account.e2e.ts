@@ -1,8 +1,8 @@
 /**
  * Email-code login and the admin page: logging in with a code from the
  * (mocked) main process, the local owner opening admin settings without
- * logging in, and the admin tabs for users, system config (secrets masked,
- * blank keeps the stored value) and guide content with its local image.
+ * logging in, and the admin tabs for users and system config (secrets masked,
+ * blank keeps the stored value).
  */
 import { describe, expect, it } from 'vitest'
 import type { Page } from 'playwright-core'
@@ -32,8 +32,9 @@ describe('account login and admin', () => {
     expect(await page.getByText('登录暂不可用，请联系管理员').isVisible()).toBe(true)
     expect(await page.getByText(/尚未完成发件配置/).count()).toBe(0)
     expect(await page.getByRole('button', { name: '去配置' }).count()).toBe(0)
-    expect(await page.locator('[data-login-guide-title]').textContent()).toContain('登录与首次出片引导')
-    expect(await page.locator('[data-login-guide-image]').isVisible()).toBe(true)
+    // No onboarding guide card on the login screen: it stays one compact form.
+    expect(await page.locator('[data-login-guide]').count()).toBe(0)
+    expect(await page.getByText('新手指引').count()).toBe(0)
 
     await page.getByLabel('邮箱').fill('friend@example.com')
     await page.getByRole('button', { name: '发送验证码' }).click()
@@ -209,7 +210,7 @@ describe('account login and admin', () => {
       .toBe('active')
   })
 
-  it('shows users, edits masked config and edits guide content with its local image', async () => {
+  it('shows users and edits masked config, with no guide content tab', async () => {
     const page = await app.open({ scenario: 'ready', route: '/admin', theme: 'light' })
     await expect.poll(() => page.getByRole('heading', { name: '管理' }).isVisible()).toBe(true)
 
@@ -256,34 +257,9 @@ describe('account login and admin', () => {
     expect(await passInput.inputValue()).toBe('')
     await app.screenshot('admin-config-light')
 
-    // Guide content: preview the local image, edit, create and replace the image.
-    await page.getByRole('tab', { name: '引导内容' }).click()
-    await expect.poll(() => page.getByLabel('标题').isVisible()).toBe(true)
-    expect(await page.getByLabel('标题').inputValue()).toBe('登录与首次出片引导')
-    expect(await page.getByAltText('引导图预览').isVisible()).toBe(true)
-    expect(await page.getByText(/1080 × 5189/).isVisible()).toBe(true)
-
-    await page.getByLabel('标题').fill('新引导标题')
-    await page.getByRole('button', { name: '保存', exact: true }).click()
-    await expect.poll(() => app.calls('admin:guide-save').then((calls) => calls.length)).toBe(1)
-    expect(await page.evaluate(() => (window.__mock.state.account as MockAccountState).guide[0]?.title)).toBe('新引导标题')
-
-    await page.getByRole('button', { name: '新建一条' }).click()
-    await page.getByLabel('标题').fill('第二条引导')
-    await page.getByLabel('说明').fill('照着做就行')
-    await page.getByRole('button', { name: '保存', exact: true }).click()
-    await expect.poll(() => page.evaluate(() => (window.__mock.state.account as MockAccountState).guide.length)).toBe(2)
-    expect(await page.evaluate(() => (window.__mock.state.account as MockAccountState).guide[1]?.title)).toBe('第二条引导')
-
-    await page.evaluate(() => {
-      window.__mock.handle('dialog:pick', () => '/fixtures/guide.png')
-    })
-    await page.getByRole('button', { name: '上传引导图' }).click()
-    await expect.poll(() => app.calls('admin:guide-upload').then((calls) => calls.length)).toBe(1)
-    expect(await page.evaluate(() => (window.__mock.state.account as MockAccountState).guide[1]?.imagePath)).toBeTruthy()
-    await expect.poll(() => page.getByText('已有引导图，重新上传会替换').isVisible()).toBe(true)
-    await expect.poll(() => page.getByAltText('引导图预览').isVisible()).toBe(true)
-    await app.screenshot('admin-guide-light')
+    // Guide content is gone: the admin page only has users and system config.
+    expect(await page.getByRole('tab', { name: '引导内容' }).count()).toBe(0)
+    expect(await page.getByText('引导内容').count()).toBe(0)
 
     // The rail opens the admin page too.
     await rail(page).getByRole('button', { name: '管理' }).click()

@@ -13,7 +13,9 @@ describe('first run', () => {
 
   it('one decision to start, one progress with the time left, the board usable meanwhile, then done on its own', async () => {
     const page = await app.open({ scenario: 'firstRun', route: '/studio', theme: 'light' })
-    // Nothing works until the computer is prepared, so the app starts here.
+    // Opening the app lands in 创作 directly: the wizard is one click away (去准备), not a gate.
+    await expect.poll(() => hash(page)).toBe('#/studio')
+    await page.getByRole('button', { name: '去准备' }).click()
     await expect.poll(() => hash(page)).toBe('#/setup')
     await expect.poll(() => page.getByRole('heading', { name: '准备开始创作' }).isVisible()).toBe(true)
     // What it takes, in one line, and where it goes.

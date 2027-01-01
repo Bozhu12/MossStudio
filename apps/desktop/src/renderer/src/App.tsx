@@ -160,11 +160,6 @@ function StudioShell(): React.JSX.Element {
     void navigate(target, { replace: true })
   }, [root, navigate, openActivity])
 
-  // First run: nothing works until the computer is prepared, so start there.
-  useEffect(() => {
-    if (auth?.authenticated && settings?.onboardingState === 'pending' && root !== '/setup') void navigate('/setup', { replace: true })
-  }, [auth?.authenticated, settings?.onboardingState, root, navigate])
-
   if (!auth) {
     return (
       <div className="flex h-full flex-col bg-frame text-ink">

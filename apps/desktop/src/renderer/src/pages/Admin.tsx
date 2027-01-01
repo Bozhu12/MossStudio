@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { RefreshCw, Trash2 } from 'lucide-react'
 import { Ipc } from '@shared/channels'
-import type { AdminAllowedRow, AdminConfigEntry, AdminGuideRecord, AdminUserRow } from '@shared/account'
+import type { AdminAllowedRow, AdminConfigEntry, AdminUserRow } from '@shared/account'
 import { call } from '../lib/api'
-import { cloverUrl } from '../lib/clover'
 import { bytes, dateTime, relative } from '../lib/format'
 import { useApp } from '../store'
 import {
@@ -21,14 +20,13 @@ import {
   Pill,
   Row,
   Section,
-  Switch,
   Tabs,
   Textarea,
   useToast,
 } from '../components/ui'
 import { Notice } from '../components/common/Notice'
 
-type AdminTab = 'users' | 'config' | 'guide'
+type AdminTab = 'users' | 'config'
 
 function errorText(caught: unknown): string {
   return caught instanceof Error ? caught.message : String(caught)
@@ -432,210 +430,18 @@ function ConfigTab(): React.JSX.Element {
   )
 }
 
-function GuideTab(): React.JSX.Element {
-  const toast = useToast()
-  const [records, setRecords] = useState<AdminGuideRecord[] | null>(null)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [title, setTitle] = useState('')
-  const [description, setDescription] = useState('')
-  const [enabled, setEnabled] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [uploading, setUploading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const selectedRef = useRef<string | null>(null)
-
-  const choose = useCallback((record: AdminGuideRecord | null) => {
-    selectedRef.current = record?.recordId ?? null
-    setSelectedId(record?.recordId ?? null)
-    setTitle(record?.title ?? '')
-    setDescription(record?.description ?? '')
-    setEnabled(record?.enabled ?? true)
-  }, [])
-
-  const load = useCallback(async () => {
-    setError(null)
-    try {
-      const list = await call<AdminGuideRecord[]>(Ipc.adminGuide)
-      setRecords(list)
-      const preferred = list.find((record) => record.recordId === selectedRef.current) ?? list[0] ?? null
-      choose(preferred)
-    } catch (caught) {
-      setError(errorText(caught))
-    }
-  }, [choose])
-
-  useEffect(() => {
-    void load()
-  }, [load])
-
-  const selected = records?.find((record) => record.recordId === selectedId) ?? null
-
-  async function save(): Promise<void> {
-    setSaving(true)
-    setError(null)
-    try {
-      const saved = await call<AdminGuideRecord>(Ipc.adminGuideSave, {
-        recordId: selectedId,
-        title: title.trim(),
-        description,
-        enabled,
-      })
-      setRecords((previous) => {
-        const list = previous ?? []
-        const exists = list.some((record) => record.recordId === saved.recordId)
-        return exists ? list.map((record) => (record.recordId === saved.recordId ? saved : record)) : [...list, saved]
-      })
-      setSelectedId(saved.recordId)
-      selectedRef.current = saved.recordId
-      toast.push('引导内容已保存', 'success')
-    } catch (caught) {
-      setError(errorText(caught))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function upload(): Promise<void> {
-    if (!selectedId) return
-    setError(null)
-    try {
-      const path = await call<string | null>(Ipc.pickDialog, { kind: 'image', title: '选择引导图' })
-      if (!path) return
-      setUploading(true)
-      const updated = await call<AdminGuideRecord>(Ipc.adminGuideUpload, { recordId: selectedId, path })
-      setRecords((previous) => (previous ?? []).map((record) => (record.recordId === updated.recordId ? updated : record)))
-      toast.push('引导图已上传', 'success')
-    } catch (caught) {
-      setError(errorText(caught))
-    } finally {
-      setUploading(false)
-    }
-  }
-
-  return (
-    <Section
-      title="引导内容"
-      description="读写本机引导内容与引导图文件：标题、说明、启用状态，以及保存在数据根里的引导图。"
-      actions={
-        <>
-          <Button
-            size="xs"
-            tone="secondary"
-            onClick={() => {
-              choose(null)
-              setError(null)
-            }}
-          >
-            <Plus className="size-3.5" strokeWidth={1.6} aria-hidden="true" />
-            新建一条
-          </Button>
-          <IconButton label="刷新引导内容" onClick={() => void load()}>
-            <RefreshCw className="size-4" strokeWidth={1.6} aria-hidden="true" />
-          </IconButton>
-        </>
-      }
-    >
-      {error ? (
-        <Notice
-          tone="danger"
-          action={
-            <Button size="xs" onClick={() => void load()}>
-              重试
-            </Button>
-          }
-        >
-          {error}
-        </Notice>
-      ) : null}
-      {!records && !error ? <LoadingRow label="正在读取引导内容…" /> : null}
-      {records && records.length === 0 ? (
-        <EmptyState size="section" title="还没有引导内容" description="点「新建一条」添加面向用户的引导内容与引导图。" />
-      ) : null}
-      {records && records.length > 0 ? (
-        <Group>
-          {records.map((record) => (
-            <Row
-              key={record.recordId}
-              title={
-                <span className="flex items-center gap-2">
-                  {record.title || '未命名引导'}
-                  <Pill tone={record.enabled ? 'ok' : 'neutral'}>{record.enabled ? '已启用' : '未启用'}</Pill>
-                  {record.imagePath ? <Pill tone="accent">有引导图</Pill> : null}
-                </span>
-              }
-              description={record.description || undefined}
-              selected={record.recordId === selectedId}
-              onClick={() => choose(record)}
-            />
-          ))}
-        </Group>
-      ) : null}
-      <Section title={selected ? '编辑这条引导' : '新建引导'}>
-        <Group>
-          <div className="flex flex-col gap-4 p-4">
-            {selected?.imagePath ? (
-              <div className="flex flex-col gap-2 rounded-lg bg-well p-3">
-                <img
-                  src={cloverUrl(selected.imagePath, selected.imageUpdatedAt ? Date.parse(selected.imageUpdatedAt) : undefined)}
-                  alt="引导图预览"
-                  className="max-h-80 w-full rounded-md object-contain"
-                />
-                <div className="text-caption text-ink-2">
-                  {selected.imageName ?? '引导图'}
-                  {selected.imageWidth && selected.imageHeight ? ` · ${selected.imageWidth} × ${selected.imageHeight}` : ''}
-                  {selected.imageSize ? ` · ${bytes(selected.imageSize)}` : ''}
-                </div>
-                <div className="text-caption text-ink-2 [overflow-wrap:anywhere]">{selected.imagePath}</div>
-              </div>
-            ) : null}
-            <Field label="标题">
-              <Input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="例如：第一次出图" />
-            </Field>
-            <Field label="说明">
-              <Textarea
-                rows={4}
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
-                placeholder="告诉用户这一步怎么做"
-              />
-            </Field>
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <div className="text-control text-ink">启用</div>
-                <div className="text-caption text-ink-2">打开后，用户会在引导里看到这条内容。</div>
-              </div>
-              <Switch checked={enabled} onCheckedChange={setEnabled} aria-label="启用引导内容" />
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button tone="primary" disabled={!title.trim() || saving} onClick={() => void save()}>
-                {saving ? '正在保存…' : '保存'}
-              </Button>
-              <Button tone="secondary" disabled={!selectedId || uploading} onClick={() => void upload()}>
-                {uploading ? '正在上传…' : '上传引导图'}
-              </Button>
-              <span className="text-caption text-ink-2">
-                {selectedId ? (selected?.imagePath ? '已有引导图，重新上传会替换' : '还没有引导图') : '先保存，再上传引导图'}
-              </span>
-            </div>
-          </div>
-        </Group>
-      </Section>
-    </Section>
-  )
-}
-
-/** 管理: admin-only backend page. Users and usage, system config, guide content. */
+/** 管理: admin-only backend page. Users and usage, system config. */
 export function AdminPage(): React.JSX.Element {
   const location = useLocation()
   const requested = new URLSearchParams(location.search).get('tab')
-  const [tab, setTab] = useState<AdminTab>(requested === 'config' || requested === 'guide' ? requested : 'users')
+  const [tab, setTab] = useState<AdminTab>(requested === 'config' ? requested : 'users')
   const auth = useApp((state) => state.auth)
   const navigate = useNavigate()
   return (
     <PageScroll width="max-w-[960px]">
       <PageHeader
         title="管理"
-        description="管理员后台：用户清单与用量、系统配置、引导内容。这里只看清单与用量，不展示用户生成的图片。"
+        description="管理员后台：用户清单与用量、系统配置。这里只看清单与用量，不展示用户生成的图片。"
         actions={
           <Button size="sm" tone="secondary" onClick={() => navigate('/studio')}>
             {auth && !auth.authenticated ? '返回登录' : '返回工作台'}
@@ -649,12 +455,10 @@ export function AdminPage(): React.JSX.Element {
         options={[
           { value: 'users', label: '用户' },
           { value: 'config', label: '系统配置' },
-          { value: 'guide', label: '引导内容' },
         ]}
       />
       {tab === 'users' ? <UsersTab /> : null}
       {tab === 'config' ? <ConfigTab /> : null}
-      {tab === 'guide' ? <GuideTab /> : null}
     </PageScroll>
   )
 }
