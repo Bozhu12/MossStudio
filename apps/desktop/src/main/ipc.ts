@@ -10,6 +10,7 @@ import {
 import { listRemoteWorkerLoras, changeRemoteWorkerLora, listRemoteWorkerModels } from './services/remoteWorker'
 import { mergeLoraMeta } from './services/loraProfiles'
 import { resolveAdapterFile } from './services/models'
+import { resolveSourcePolicy } from './lib/localPath'
 import type { CapabilityId } from '@shared/capabilities'
 import { createBuiltinMainDispatcher, listCapabilityAudit } from './capabilities'
 import {
@@ -501,7 +502,15 @@ export function registerIpc(): void {
     if (filePath && (isNetworkPath(filePath) || (await pathLinksToNetwork(filePath))))
       throw new Error('不能读取网络位置上的文件，请手动填写触发词')
     const resolved =
-      filePath && existsSync(filePath) ? filePath : loraId ? await resolveAdapterFile(getSettings(), loraId).catch(() => null) : null
+      filePath && existsSync(filePath)
+        ? filePath
+        : loraId
+          ? await (resolveAdapterFile as unknown as (...args: unknown[]) => Promise<string | null>)(
+              getSettings(),
+              loraId,
+              resolveSourcePolicy(getSettings(), false),
+            ).catch(() => null)
+          : null
     if (!resolved || !existsSync(resolved)) {
       throw new Error('本机找不到该 LoRA 的权重文件，请手动填写触发词或确认权重路径')
     }

@@ -1,6 +1,8 @@
-import { readlink, stat } from 'node:fs/promises'
+import { readlinkSync, realpathSync } from 'node:fs'
+import { readlink, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, parse, resolve } from 'node:path'
+import { dirname, isAbsolute, parse, resolve } from 'node:path'
+import type { Settings } from '@shared/types'
 
 /**
  * Variables a model path in another app's config may use. Anything else stays
@@ -37,28 +39,170 @@ export function expandPathVariables(path: string): string {
  * person's NTLM hash, so only a folder the person picked may be one.
  */
 export function isNetworkPath(path: string): boolean {
-  return /^(?:[\\/]{2}|\\\?\?\\)/.test(path) || /^[a-z][a-z0-9+.-]*:\/\//i.test(path)
+  return path.startsWith('\\\\') || path.startsWith('//') || /^\\\?\?\\/.test(path) || /^[a-z][a-z0-9+.-]*:\/\//i.test(path)
 }
 
-/** Whether a link points at a network place, read without opening the target, so the share is never contacted. */
-export async function linksToNetwork(path: string): Promise<boolean> {
-  const target = await readlink(path).catch(() => null)
-  return target !== null && isNetworkPath(target)
+type LinkRead = { link: false } | { link: true; target: string } | { unsafe: true }
+const LINK_ABSENT = new Set(['EINVAL', 'ENOENT', 'ENOTDIR'])
+const MAX_LINK_DEPTH = 32
+
+async function readLinkAt(path: string): Promise<LinkRead> {
+  try {
+    return { link: true, target: await readlink(path) }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    return code && LINK_ABSENT.has(code) ? { link: false } : { unsafe: true }
+  }
 }
 
-/**
- * Whether the path or any folder above it is a link to a network place, read
- * without opening a target: `realpath` would follow such a folder link and
- * contact the share before its result could be refused.
- */
-export async function pathLinksToNetwork(path: string): Promise<boolean> {
+function readLinkAtSync(path: string): LinkRead {
+  try {
+    return { link: true, target: readlinkSync(path) }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    return code && LINK_ABSENT.has(code) ? { link: false } : { unsafe: true }
+  }
+}
+
+function chainOf(path: string): string[] {
+  const chain: string[] = []
   let current = resolve(path)
   for (;;) {
-    if (await linksToNetwork(current)) return true
+    chain.push(current)
     const parent = dirname(current)
-    if (parent === current) return false
+    if (parent === current) break
     current = parent
   }
+  return chain.reverse()
+}
+
+/** A source policy is the only place that decides what a request may reach. */
+export interface SourcePolicy {
+  readonly web: boolean
+  readonly allowNetwork: boolean
+  /** Desktop folders the person explicitly registered; the only network paths a desktop job may use. */
+  readonly authorizedRoots: readonly string[]
+}
+
+export const DENY_SOURCE_POLICY: SourcePolicy = { web: true, allowNetwork: false, authorizedRoots: [] }
+
+export function resolveSourcePolicy(settings: Pick<Settings, 'modelSources'>, web: boolean): SourcePolicy {
+  const authorizedRoots = web
+    ? []
+    : (settings.modelSources ?? []).filter((source) => source.desktopAuthorized === true).map((source) => source.path)
+  return { web, allowNetwork: !web, authorizedRoots }
+}
+
+function authorizedNetworkPath(path: string, roots: readonly string[] | undefined): boolean {
+  if (!roots?.length) return false
+  const key = (value: string): string => modelPathKey(resolve(value)).replace(/\\/g, '/').replace(/\/+$/, '')
+  const target = key(path)
+  return roots.some((root) => {
+    const base = key(root)
+    return target === base || target.startsWith(base + '/')
+  })
+}
+
+async function pathHasNetworkLink(
+  path: string,
+  seen: Set<string>,
+  depth: number,
+  roots?: readonly string[],
+): Promise<boolean> {
+  if (!path) return true
+  if (isNetworkPath(path)) return !authorizedNetworkPath(path, roots)
+  const full = resolve(path)
+  if (isNetworkPath(full)) return !authorizedNetworkPath(full, roots)
+  if (depth > MAX_LINK_DEPTH || seen.has(full)) return true
+  const nextSeen = new Set(seen)
+  nextSeen.add(full)
+  for (const part of chainOf(full)) {
+    const result = await readLinkAt(part)
+    if ('unsafe' in result) return true
+    if (!result.link) continue
+    const target = isAbsolute(result.target) ? result.target : resolve(dirname(part), result.target)
+    if (isNetworkPath(target)) {
+      if (!authorizedNetworkPath(target, roots)) return true
+      continue
+    }
+    if (await pathHasNetworkLink(target, nextSeen, depth + 1, roots)) return true
+  }
+  return false
+}
+
+function pathHasNetworkLinkSync(path: string, seen: Set<string>, depth: number, roots?: readonly string[]): boolean {
+  if (!path) return true
+  if (isNetworkPath(path)) return !authorizedNetworkPath(path, roots)
+  const full = resolve(path)
+  if (isNetworkPath(full)) return !authorizedNetworkPath(full, roots)
+  if (depth > MAX_LINK_DEPTH || seen.has(full)) return true
+  const nextSeen = new Set(seen)
+  nextSeen.add(full)
+  for (const part of chainOf(full)) {
+    const result = readLinkAtSync(part)
+    if ('unsafe' in result) return true
+    if (!result.link) continue
+    const target = isAbsolute(result.target) ? result.target : resolve(dirname(part), result.target)
+    if (isNetworkPath(target)) {
+      if (!authorizedNetworkPath(target, roots)) return true
+      continue
+    }
+    if (pathHasNetworkLinkSync(target, nextSeen, depth + 1, roots)) return true
+  }
+  return false
+}
+
+export async function linksToNetwork(path: string): Promise<boolean> {
+  const result = await readLinkAt(path)
+  if ('unsafe' in result) return true
+  return result.link && isNetworkPath(result.target)
+}
+
+export async function pathLinksToNetwork(path: string): Promise<boolean> {
+  return pathHasNetworkLink(path, new Set(), 0)
+}
+
+export function pathLinksToNetworkSync(path: string): boolean {
+  return pathHasNetworkLinkSync(path, new Set(), 0)
+}
+
+export interface LocalPathOptions {
+  allowNetwork?: boolean
+  authorizedRoots?: readonly string[]
+}
+
+export type LocalPathResolution = { status: 'ok'; path: string } | { status: 'missing' } | { status: 'unsafe' }
+
+export async function resolveLocalPathStatus(path: string, options: LocalPathOptions = {}): Promise<LocalPathResolution> {
+  if (!path) return { status: 'missing' }
+  if (!options.allowNetwork && (await pathHasNetworkLink(path, new Set(), 0))) return { status: 'unsafe' }
+  if (options.allowNetwork && (await pathHasNetworkLink(path, new Set(), 0, options.authorizedRoots))) return { status: 'unsafe' }
+  try {
+    return { status: 'ok', path: await realpath(path) }
+  } catch {
+    return { status: 'missing' }
+  }
+}
+
+export async function resolveLocalPath(path: string, options: LocalPathOptions = {}): Promise<string | null> {
+  const result = await resolveLocalPathStatus(path, options)
+  return result.status === 'ok' ? result.path : null
+}
+
+export function resolveLocalPathSyncStatus(path: string, options: LocalPathOptions = {}): LocalPathResolution {
+  if (!path) return { status: 'missing' }
+  if (!options.allowNetwork && pathHasNetworkLinkSync(path, new Set(), 0)) return { status: 'unsafe' }
+  if (options.allowNetwork && pathHasNetworkLinkSync(path, new Set(), 0, options.authorizedRoots)) return { status: 'unsafe' }
+  try {
+    return { status: 'ok', path: realpathSync(path) }
+  } catch {
+    return { status: 'missing' }
+  }
+}
+
+export function resolveLocalPathSync(path: string, options: LocalPathOptions = {}): string | null {
+  const result = resolveLocalPathSyncStatus(path, options)
+  return result.status === 'ok' ? result.path : null
 }
 
 /** Folders removable disks are mounted under on Linux and macOS; a missing folder right below one is a missing disk. */

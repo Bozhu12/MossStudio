@@ -1,7 +1,9 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
+import { isWebBlockedApiRoute, WEB_CORS_ALLOW_HEADERS } from '@shared/webPolicy'
 
 interface ParentPort {
   on(event: 'message', listener: (event: { data?: unknown }) => void): void
@@ -45,11 +47,40 @@ function rpc<T>(method: string, params?: unknown): Promise<T> {
   })
 }
 
+function sameSecret(value: string, expected: string): boolean {
+  const left = Buffer.from(value, 'utf8')
+  const right = Buffer.from(expected, 'utf8')
+  return left.length > 0 && left.length === right.length && timingSafeEqual(left, right)
+}
+
+const TOKEN_FORMAT = /^[0-9a-f]{48}$/
+const DESKTOP_KEY_FORMAT = /^[0-9a-f]{32}$/
+
 function authorized(req: IncomingMessage): boolean {
-  if (!token) return false
-  if (req.headers.authorization === `Bearer ${token}`) return true
-  const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-  return url.searchParams.get('token') === token
+  if (!TOKEN_FORMAT.test(token)) return false
+  const header = req.headers.authorization
+  if (typeof header !== 'string' || !header.startsWith('Bearer ')) return false
+  const presented = header.slice('Bearer '.length)
+  return TOKEN_FORMAT.test(presented) && sameSecret(presented, token)
+}
+
+const WS_TICKET_TTL_MS = 30_000
+const wsTickets = new Map<string, { expires: number; address: string }>()
+
+function issueWsTicket(address: string): string {
+  const now = Date.now()
+  for (const [ticket, entry] of wsTickets) if (entry.expires <= now) wsTickets.delete(ticket)
+  if (wsTickets.size >= 100) wsTickets.clear()
+  const ticket = randomBytes(16).toString('hex')
+  wsTickets.set(ticket, { expires: now + WS_TICKET_TTL_MS, address })
+  return ticket
+}
+
+function redeemWsTicket(ticket: string, address: string): boolean {
+  if (!ticket) return false
+  const entry = wsTickets.get(ticket)
+  wsTickets.delete(ticket)
+  return entry !== undefined && entry.expires > Date.now() && entry.address === address
 }
 
 function send(res: ServerResponse, code: number, body: unknown): void {
@@ -58,7 +89,7 @@ function send(res: ServerResponse, code: number, body: unknown): void {
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(data),
     'access-control-allow-origin': '*',
-    'access-control-allow-headers': 'authorization, content-type',
+    'access-control-allow-headers': WEB_CORS_ALLOW_HEADERS,
     'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
   })
   res.end(data)
@@ -145,8 +176,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       return
     }
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    if (isWebBlockedApiRoute(req.method ?? 'GET', url.pathname)) {
+      send(res, 403, { error: '账号与系统管理请在桌面端操作' })
+      return
+    }
     if (req.method === 'GET' && url.pathname === '/api/account/status') {
-      send(res, 200, await rpc('accountStatus'))
+      send(res, 200, { authenticated: true, email: null, isAdmin: false, owner: true, projectId: null, machineCode: '', configError: null })
       return
     }
     if (req.method === 'POST' && url.pathname === '/api/account/start') {
@@ -193,6 +228,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       send(res, 200, await rpc('listJobs'))
       return
     }
+    if (req.method === 'POST' && url.pathname === '/api/ws-ticket') {
+      send(res, 200, { ticket: issueWsTicket(req.socket.remoteAddress ?? '') })
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/api/ipc') {
+      send(res, 200, await rpc('webIpc', await readBody(req)))
+      return
+    }
     if (req.method === 'GET' && url.pathname === '/api/studio/bootstrap') {
       const [projects, models, gallery] = await Promise.all([rpc('listProjects'), rpc('listModels'), rpc('listGallery', { limit: 12 })])
       send(res, 200, { projects, instances: [], models, gallery })
@@ -203,7 +246,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       return
     }
     if (req.method === 'POST' && url.pathname === '/api/projects') {
-      send(res, 200, await rpc('saveProject', await readBody(req)))
+      send(res, 200, await rpc('webIpc', { channel: 'projectSave', payload: await readBody(req) }))
       return
     }
     if (url.pathname.startsWith('/api/projects/')) {
@@ -251,12 +294,25 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       return
     }
     if (req.method === 'POST' && url.pathname === '/api/engine-jobs') {
-      send(res, 200, await rpc('startEngineJob', await readBody(req)))
+      const desktopKey = process.env['CLOVER_DESKTOP_KEY'] ?? ''
+      const header = req.headers['x-clover-desktop']
+      const web =
+        !DESKTOP_KEY_FORMAT.test(desktopKey) ||
+        typeof header !== 'string' ||
+        !DESKTOP_KEY_FORMAT.test(header) ||
+        !sameSecret(header, desktopKey)
+      send(res, 200, await rpc('startEngineJob', { input: await readBody(req), web }))
       return
     }
     if (req.method === 'POST' && url.pathname.endsWith('/cancel') && url.pathname.startsWith('/api/jobs/')) {
       const id = decodeURIComponent(url.pathname.slice('/api/jobs/'.length, -'/cancel'.length))
       send(res, 200, await rpc('cancelJob', { id }))
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/api/studio/picture') {
+      const file = url.searchParams.get('path') ?? ''
+      const data = await rpc<{ base64: string; mime: string }>('studioPicture', { path: file })
+      sendBinary(res, data.mime, data.base64)
       return
     }
     if (req.method === 'GET' && url.pathname === '/api/gallery/file') {
@@ -289,7 +345,8 @@ wss.on('connection', (socket) => {
 
 server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-  if (url.pathname !== '/ws' || !authorized(req)) {
+  const granted = authorized(req) || redeemWsTicket(url.searchParams.get('ticket') ?? '', req.socket.remoteAddress ?? '')
+  if (url.pathname !== '/ws' || !granted) {
     socket.destroy()
     return
   }
