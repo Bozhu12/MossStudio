@@ -4,7 +4,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import type { ImageResizeMode, ProjectCanvas, ProjectLayer } from '@shared/types'
 import { Button, IconButton, Pill, cn } from '../../components/ui'
 import { MenuGap, MenuItem, Popover } from '../../components/common/Popover'
-import { cloverUrl } from '../../lib/clover'
+import { CloverImage } from '../../components/common/CloverImage'
 import { dimensions } from '../../lib/format'
 import { tidyEntries, type BoardMenuEntry } from './BoardMenu'
 import type { LinkRole } from './links'
@@ -27,7 +27,9 @@ export interface CardMask {
   interactive: boolean
   brush: MaskBrush
   command?: MaskCommand
-  onSave: (png: Uint8Array | null) => void
+  onSave: (png: Uint8Array | null, session?: number) => void
+  sessionKey?: number
+  sessionRef?: { readonly current: number }
 }
 
 /** A 画面's filmstrip: its pictures, the one on its face, how each run is doing, and the runs waiting their turn. */
@@ -488,7 +490,7 @@ function CanvasCardView(props: CanvasCardProps): React.JSX.Element {
         ) : props.initPicture && face === props.initPicture ? (
           <StartPicture path={props.initPicture.path} resize={props.initPicture.resize} canvas={canvas} />
         ) : face ? (
-          <img src={cloverUrl(face.path)} alt="" draggable={false} className="absolute inset-0 size-full object-contain" />
+          <CloverImage path={face.path} alt="" draggable={false} className="absolute inset-0 size-full object-contain" />
         ) : null}
 
         {props.mask && pictureSize && !preview && (painting || !current) ? (
@@ -500,6 +502,8 @@ function CanvasCardView(props: CanvasCardProps): React.JSX.Element {
             brush={props.mask.brush}
             command={props.mask.command}
             onSave={props.mask.onSave}
+            sessionKey={props.mask.sessionKey}
+            sessionRef={props.mask.sessionRef}
           />
         ) : null}
 

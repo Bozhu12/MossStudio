@@ -585,7 +585,7 @@ export function StudioPage(): React.JSX.Element {
 
   /** Pick one picture file and bring it onto the board as a picture card. */
   const pickPicture = async (): Promise<ProjectCanvas | null> => {
-    const session = project.sessionKey
+    const session = project.sessionRef.current
     let paths: string[]
     try {
       paths = await call<string[]>(Ipc.pickImages, { title: '选择要放大的图' })
@@ -594,7 +594,7 @@ export function StudioPage(): React.JSX.Element {
       return null
     }
     // A pick that comes back after another project was opened was not for that one.
-    if (!paths?.length || live.current.project.sessionKey !== session) return null
+    if (!paths?.length || live.current.project.sessionRef.current !== session) return null
     const [image] = await inputImport.importPaths(paths.slice(0, 1))
     return image ?? null
   }
@@ -616,7 +616,7 @@ export function StudioPage(): React.JSX.Element {
   }
 
   const importPicturesAt = async (at: { x: number; y: number }): Promise<void> => {
-    const session = project.sessionKey
+    const session = project.sessionRef.current
     let paths: string[]
     try {
       paths = await call<string[]>(Ipc.pickImages, { title: '选择图片' })
@@ -625,7 +625,7 @@ export function StudioPage(): React.JSX.Element {
       return
     }
     // `at` is a point on the board the menu was opened on, not on another project's.
-    if (paths?.length && live.current.project.sessionKey === session) await importAt(paths, at)
+    if (paths?.length && live.current.project.sessionRef.current === session) await importAt(paths, at)
   }
 
   /** A new 画面, at a board point when given. */
@@ -1243,9 +1243,11 @@ export function StudioPage(): React.JSX.Element {
               )
           }}
           onRefuseDrop={() => toast.push('这里只能放图片或模型文件', 'info')}
-          onSaveMask={(canvasId, png) => {
-            void boardAssets.saveMask(canvasId, png)
+          onSaveMask={(canvasId, png, session) => {
+            void boardAssets.saveMask(canvasId, png, session)
           }}
+          maskSessionKey={project.sessionKey}
+          maskSessionRef={project.sessionRef}
           portActions={{
             onLinkPicture: (canvasId, role, kind, sourceId) => linkInto(canvasId, role, { canvasId: sourceId }, kind),
             onAddFromFile: (canvasId, role, kind) => void inputImport.addFromFile(canvasId, role, kind),

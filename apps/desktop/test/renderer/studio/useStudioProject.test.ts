@@ -592,6 +592,125 @@ describe('useStudioProject history', () => {
     expect(fake.control.sent.at(-1)?.keepMasks?.sort()).toEqual(['/p/assets/mask-a-1.png', '/p/assets/mask-a-2.png'])
   })
 
+  it('replaces local canvases with the remapped copy returned by the server and never writes source paths back', async () => {
+    const oldImage = '/data/projects/a/assets/hash-image.png'
+    const oldMask = '/data/projects/a/assets/hash-mask.png'
+    const oldBackground = '/data/projects/a/assets/hash-bg.png'
+    const image = canvas({
+      id: 'img',
+      kind: 'image',
+      imagePath: oldImage,
+      backgroundPath: oldBackground,
+      inputs: { init: { link: { canvasId: 'other' }, strength: 0.5 }, mask: { path: oldMask } },
+    })
+    const fake = fakeClient([doc('a', { canvases: [image, canvas({ id: 'other' })] })])
+    const baseSave = fake.client.saveProject
+    fake.client.saveProject = async (input) => {
+      const saved = await baseSave(input)
+      if (!input.copyAssetsFrom) return saved
+      const from = `/data/projects/${input.copyAssetsFrom}/assets/`
+      const to = `/data/projects/${saved.id}/assets/`
+      const remap = (path: string | undefined): string | undefined => (path?.startsWith(from) ? to + path.slice(from.length) : path)
+      const copy = {
+        ...saved,
+        canvases: input.canvases.map((item) => ({
+          ...item,
+          imagePath: remap(item.imagePath),
+          backgroundPath: remap(item.backgroundPath),
+          inputs: item.inputs?.mask?.path ? { ...item.inputs, mask: { path: remap(item.inputs.mask.path)! } } : item.inputs,
+        })),
+      }
+      fake.projects.set(saved.id, copy)
+      return copy
+    }
+    const { get } = await mount(fake.client)
+    await act(async () => get().updateCanvas('img', { x: 20 }))
+    expect(get().history.canUndo).toBe(true)
+    await act(async () => {
+      await get().saveAsCopy()
+    })
+    const copyId = get().projectId!
+    expect(copyId).not.toBe('a')
+    expect(get().canvases[0]).toMatchObject({
+      imagePath: `/data/projects/${copyId}/assets/hash-image.png`,
+      backgroundPath: `/data/projects/${copyId}/assets/hash-bg.png`,
+      inputs: { mask: { path: `/data/projects/${copyId}/assets/hash-mask.png` } },
+    })
+    // Old undo steps pointing at the source paths are gone.
+    expect(get().history.canUndo).toBe(false)
+    // An edit after the copy and the next save keep the copy's own paths.
+    await act(async () => get().updateCanvas('img', { prompt: 'after copy' }))
+    await act(async () => {
+      await get().saveNow()
+    })
+    const sent = fake.control.sent.at(-1)!
+    expect(sent.id).toBe(copyId)
+    expect(JSON.stringify(sent.canvases)).not.toContain('/data/projects/a/assets/')
+    expect(sent.canvases[0]!.imagePath).toBe(`/data/projects/${copyId}/assets/hash-image.png`)
+    expect(sent.canvases[0]!.inputs?.mask?.path).toBe(`/data/projects/${copyId}/assets/hash-mask.png`)
+    expect(sent.canvases[0]!.prompt).toBe('after copy')
+  })
+
+  it('keeps edits made while 另存为副本 is being saved and remaps only the sent paths', async () => {
+    const oldImage = '/data/projects/a/assets/hash-image.png'
+    const image = canvas({ id: 'img', kind: 'image', imagePath: oldImage })
+    const fake = fakeClient([doc('a', { canvases: [image] })])
+    const baseSave = fake.client.saveProject
+    fake.client.saveProject = async (input) => {
+      const saved = await baseSave(input)
+      if (!input.copyAssetsFrom) return saved
+      const from = `/data/projects/${input.copyAssetsFrom}/assets/`
+      const to = `/data/projects/${saved.id}/assets/`
+      const copy = {
+        ...saved,
+        canvases: input.canvases.map((item) => ({
+          ...item,
+          imagePath: item.imagePath?.startsWith(from) ? to + item.imagePath.slice(from.length) : item.imagePath,
+        })),
+      }
+      fake.projects.set(saved.id, copy)
+      return copy
+    }
+    const { get } = await mount(fake.client)
+    let release!: () => void
+    fake.control.hold = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let copying!: Promise<unknown>
+    await act(async () => {
+      copying = get().saveAsCopy()
+      expect(get().copyingRef.current).toBe(true)
+      for (let tick = 0; tick < 5 && fake.control.sent.length === 0; tick += 1) await Promise.resolve()
+      const sentBefore = fake.control.sent.length
+      // A second click while the copy is being written is rejected instead of copying the first copy.
+      expect(await get().saveAsCopy()).toBeNull()
+      expect(fake.control.sent.length).toBe(sentBefore)
+      get().updateCanvas('img', { prompt: 'during copy' })
+      get().rename('复制期间改名')
+    })
+    fake.control.hold = null
+    await act(async () => {
+      release()
+      await copying
+    })
+    expect(get().copyingRef.current).toBe(false)
+    expect(get().canvases[0]!.prompt).toBe('during copy')
+    expect(get().projectName).toBe('复制期间改名')
+    expect(get().canvases[0]!.imagePath).toContain(`/data/projects/${get().projectId}/assets/`)
+    expect(get().canvases[0]!.imagePath).not.toContain('/data/projects/a/assets/')
+  })
+
+  it('clears the copy guard when 另存为副本 skips an empty board', async () => {
+    const fake = fakeClient([doc('empty', { canvases: [] })])
+    const { get } = await mount(fake.client)
+    await act(async () => get().setCanvases([]))
+    expect(get().canvases).toEqual([])
+    await act(async () => {
+      expect(await get().saveAsCopy()).toBeNull()
+    })
+    expect(get().copyingRef.current).toBe(false)
+  })
+
   it('writes again when an undo lands while a save is on its way', async () => {
     const fake = fakeClient([two()])
     const { get } = await mount(fake.client)

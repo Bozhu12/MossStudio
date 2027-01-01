@@ -1627,12 +1627,20 @@ exit 0
       }))
       const galleryPath = studio.gallery?.items?.[0]?.path
       const galleryFile = galleryPath
-        ? await fetch(`${backend.url}/api/gallery/file?path=${encodeURIComponent(galleryPath)}&token=${backend.token}`)
+        ? await fetch(`${backend.url}/api/gallery/file?path=${encodeURIComponent(galleryPath)}`, {
+            headers: { authorization: `Bearer ${backend.token}` },
+          })
             .then((res) => ({ status: res.status, type: res.headers.get('content-type') }))
             .catch(() => null)
         : null
+      const wsTicket = (await fetch(`${backend.url}/api/ws-ticket`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${backend.token}` },
+      })
+        .then((res) => res.json())
+        .catch(() => ({}))) as { ticket?: string }
       const hello = await new Promise<unknown>((resolve, reject) => {
-        const ws = new WebSocket(`${backend.url!.replace('http', 'ws')}/ws?token=${backend.token}`)
+        const ws = new WebSocket(`${backend.url!.replace('http', 'ws')}/ws?ticket=${encodeURIComponent(wsTicket.ticket ?? '')}`)
         const timer = setTimeout(() => {
           ws.close()
           reject(new Error('ws timeout'))

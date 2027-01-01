@@ -171,6 +171,10 @@ export interface StudioProject {
   loaded: boolean
   /** Changes whenever another project is opened or a new one is started. */
   sessionKey: number
+  /** Synchronous session counter; use this in async callbacks instead of the React state `sessionKey`. */
+  sessionRef: { readonly current: number }
+  /** True from the moment 另存为副本 is asked until the copy has replaced the open project. */
+  copyingRef: { readonly current: boolean }
   projects: ProjectSummary[]
   projectId: string | null
   currentId: { readonly current: string | null }
@@ -186,12 +190,17 @@ export interface StudioProject {
   setCanvases: (next: CanvasesUpdate, label?: string) => void
   /** What a run writes (its result card, job id, seed): saved, but never a step of undo. */
   setRunCanvases: (next: CanvasesUpdate) => void
+  /** Removes a run's placeholder only while `session` is still the open project session. */
+  removeRunCanvas: (id: string, session: number) => void
   updateCanvas: (id: string, patch: Partial<ProjectCanvas> | ((canvas: ProjectCanvas) => ProjectCanvas), label?: string) => void
   select: (id: string | null) => void
   addCanvas: (source?: ProjectCanvas) => ProjectCanvas
   /** Removes the canvas and every link that pointed at it; returns how many links went. */
   removeCanvas: (id: string) => number
-  saveNow: (override?: { canvases: ProjectCanvas[]; selectedCanvasId: string | null }) => Promise<ProjectDocument | null>
+  /** `undefined` means the queued save was dropped for another project session; `null` means it failed. */
+  saveNow: (override?: { canvases: ProjectCanvas[]; selectedCanvasId: string | null }) => Promise<ProjectDocument | null | undefined>
+  /** Saves the open contents as a new project (a 副本) when the original can no longer be written. */
+  saveAsCopy: () => Promise<ProjectDocument | null>
   openProject: (id: string) => Promise<void>
   newProject: () => Promise<void>
   /** Saves an empty project under `name` without leaving the open one; its id, or null when the save failed. */
@@ -234,6 +243,12 @@ export function useStudioProject(options: {
   const lastSaved = useRef('')
   /** Bumped on every project switch so a late save never writes into another project. */
   const token = useRef(0)
+  const copying = useRef(0)
+  const copyingRef = useRef({
+    get current() {
+      return copying.current > 0
+    },
+  }).current
   const chain = useRef<Promise<unknown>>(Promise.resolve())
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   /**
@@ -360,9 +375,9 @@ export function useStudioProject(options: {
   const saveNow = useCallback(
     (override?: { canvases: ProjectCanvas[]; selectedCanvasId: string | null }) => {
       const queuedIn = token.current
-      const run = async (): Promise<ProjectDocument | null> => {
+      const run = async (): Promise<ProjectDocument | null | undefined> => {
         // Queued for a project that has since been closed or deleted.
-        if (token.current !== queuedIn) return null
+        if (token.current !== queuedIn) return undefined
         const startedIn = token.current
         const id = projectIdRef.current
         const list = override?.canvases ?? canvasesRef.current
@@ -381,6 +396,7 @@ export function useStudioProject(options: {
             selectedCanvasId: selected ?? undefined,
             seriesId: meta.current.seriesId,
             page: meta.current.page,
+            ...(knownUpdatedAt.current ? { expectedUpdatedAt: knownUpdatedAt.current } : {}),
             ...(held.length ? { keepMasks: held } : {}),
           })
           if (token.current === startedIn) {
@@ -408,12 +424,16 @@ export function useStudioProject(options: {
               })
               return changed ? next : previous
             })
+          } else {
+            void refreshProjects()
+            return undefined
           }
           void refreshProjects()
           return saved
         } catch (error) {
+          if (token.current !== startedIn) return undefined
           const message = error instanceof Error ? error.message : String(error)
-          if (token.current === startedIn) setSaveError(message)
+          setSaveError(message)
           onErrorRef.current(`项目没有保存成功：${message}`)
           return null
         } finally {
@@ -428,6 +448,142 @@ export function useStudioProject(options: {
   )
   const saveAgain = useRef(saveNow)
   saveAgain.current = saveNow
+
+  const saveAsCopy = useCallback((): Promise<ProjectDocument | null> => {
+    if (copying.current > 0) return Promise.resolve(null)
+    copying.current = 1
+    const sourceSession = token.current
+    const sourceProjectId = projectIdRef.current
+    const run = async (): Promise<ProjectDocument | null> => {
+      try {
+      const list = canvasesRef.current
+      if (list.length === 0) return null
+      const selected = selectedRef.current
+      const baseName = (projectNameRef.current.trim() || UNTITLED_PROJECT).slice(0, 190)
+      const name = `${baseName} 副本`
+      const copyFrom = projectIdRef.current
+      const sent = snapshotOf(name, list, selected)
+      const editsIncluded = edits.current
+      setSaving((count) => count + 1)
+      try {
+        const held = heldMasks(history.current)
+        const saved = await client.saveProject({
+          name,
+          canvases: list,
+          selectedCanvasId: selected ?? undefined,
+          seriesId: meta.current.seriesId,
+          page: meta.current.page,
+          ...(copyFrom ? { copyAssetsFrom: copyFrom } : {}),
+          ...(held.length ? { keepMasks: held } : {}),
+        })
+        // Another project was opened while the copy was being written: never adopt its result here.
+        if (token.current !== sourceSession || projectIdRef.current !== sourceProjectId) return null
+        const savedCanvases = Array.isArray(saved.canvases) ? saved.canvases : list
+        const savedSelected = saved.selectedCanvasId ?? selected
+        const liveName = projectNameRef.current.trim() || baseName
+        // Switching to the copy is a new project session: queued saves and runs from the original are dropped.
+        token.current += 1
+        setSessionKey(token.current)
+        setProjectId(saved.id)
+        // A rename made while the copy was being written stays; otherwise adopt the server's copy name.
+        setProjectName(liveName === baseName ? (saved.name ?? name) : liveName)
+        setSaveError(null)
+        knownUpdatedAt.current = saved.updatedAt ?? null
+        // Replace the local canvases with the server's remapped copy (background/image/mask paths);
+        // if the person edited while the copy was being written, keep those edits and remap every path
+        // that still points into the original project's assets folder.
+        const editedDuringSave = liveSnapshot() !== sent
+        const savedById = new Map(savedCanvases.map((canvas) => [canvas.id, canvas]))
+        const sentById = new Map(list.map((canvas) => [canvas.id, canvas]))
+        const splitAssetRoot = (path: string | undefined): { root: string; rest: string } | null => {
+          if (!path) return null
+          const index = Math.max(path.lastIndexOf('/assets/'), path.lastIndexOf('\\assets\\'))
+          if (index < 0) return null
+          return { root: path.slice(0, index + '/assets'.length), rest: path.slice(index + '/assets'.length) }
+        }
+        const assetRoots = new Map<string, string>()
+        for (const sentCanvas of list) {
+          const savedCanvas = savedById.get(sentCanvas.id)
+          if (!savedCanvas) continue
+          const pairs: Array<[string | undefined, string | undefined]> = [
+            [sentCanvas.backgroundPath, savedCanvas.backgroundPath],
+            [sentCanvas.imagePath, savedCanvas.imagePath],
+            [sentCanvas.inputs?.mask?.path, savedCanvas.inputs?.mask?.path],
+          ]
+          for (const [from, to] of pairs) {
+            const sourceRoot = splitAssetRoot(from)
+            const targetRoot = splitAssetRoot(to)
+            if (sourceRoot && targetRoot && sourceRoot.root !== targetRoot.root) assetRoots.set(sourceRoot.root, targetRoot.root)
+          }
+        }
+        const remapAssetPath = (path: string | undefined): string | undefined => {
+          if (!path) return path
+          for (const [from, to] of assetRoots) {
+            if (path.startsWith(from + '/') || path.startsWith(from + '\\')) return to + path.slice(from.length)
+          }
+          return path
+        }
+        setCanvases((previous) => {
+          if (!editedDuringSave) return savedCanvases
+          let changed = false
+          const next = previous.map((canvas) => {
+            const sentCanvas = sentById.get(canvas.id)
+            const savedCanvas = savedById.get(canvas.id)
+            let updated = canvas
+            const mappedImage = remapAssetPath(updated.imagePath)
+            if (mappedImage !== updated.imagePath) updated = { ...updated, imagePath: mappedImage }
+            const mappedBackground = remapAssetPath(updated.backgroundPath)
+            if (mappedBackground !== updated.backgroundPath) updated = { ...updated, backgroundPath: mappedBackground }
+            const mappedMask = remapAssetPath(updated.inputs?.mask?.path)
+            if (mappedMask !== updated.inputs?.mask?.path && mappedMask && updated.inputs)
+              updated = { ...updated, inputs: { ...updated.inputs, mask: { path: mappedMask } } }
+            if (sentCanvas && savedCanvas) {
+              if (
+                updated.backgroundPath === sentCanvas.backgroundPath &&
+                savedCanvas.backgroundPath !== undefined &&
+                savedCanvas.backgroundPath !== updated.backgroundPath
+              )
+                updated = { ...updated, backgroundPath: savedCanvas.backgroundPath }
+              if (
+                updated.imagePath === sentCanvas.imagePath &&
+                savedCanvas.imagePath !== undefined &&
+                savedCanvas.imagePath !== updated.imagePath
+              )
+                updated = { ...updated, imagePath: savedCanvas.imagePath }
+              const sentMask = sentCanvas.inputs?.mask?.path
+              const savedMask = savedCanvas.inputs?.mask?.path
+              if (updated.inputs?.mask?.path === sentMask && savedMask && savedMask !== updated.inputs?.mask?.path)
+                updated = { ...updated, inputs: { ...updated.inputs, mask: { path: savedMask } } }
+            }
+            if (updated !== canvas) changed = true
+            return updated
+          })
+          return changed ? next : previous
+        })
+        // Old undo steps reference the original project's asset paths; drop them so a redo cannot revive those paths.
+        history.current = createHistory()
+        gesture.current = null
+        reshape()
+        lastSaved.current = snapshotOf(saved.name ?? name, savedCanvases, savedSelected ?? null)
+        savedEdits.current = Math.max(savedEdits.current, editsIncluded)
+        void refreshProjects()
+        return saved
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        setSaveError(message)
+        onErrorRef.current(`另存为副本没有成功：${message}`)
+        return null
+      } finally {
+        setSaving((count) => count - 1)
+      }
+      } finally {
+        copying.current = 0
+      }
+    }
+    const result = chain.current.then(run, run)
+    chain.current = result.catch(() => undefined)
+    return result
+  }, [client, refreshProjects, setCanvases, setProjectId, setProjectName, setSessionKey, canvasesRef, projectNameRef, selectedRef, reshape])
 
   /** Apply a loaded document (or a fresh one) as the open project. */
   const adopt = useCallback(
@@ -595,6 +751,13 @@ export function useStudioProject(options: {
     },
     [setCanvases],
   )
+  const removeRunCanvas = useCallback(
+    (id: string, session: number) => {
+      if (token.current !== session) return
+      setRunCanvases((previous) => previous.filter((canvas) => canvas.id !== id))
+    },
+    [setRunCanvases],
+  )
   const select = useCallback(
     (id: string | null) => {
       edits.current += 1
@@ -746,7 +909,9 @@ export function useStudioProject(options: {
    */
   const saveBeforeLeaving = useCallback(async (): Promise<boolean> => {
     if (!isDirty()) return true
-    if (await saveNow()) return true
+    const result = await saveNow()
+    if (result === undefined) return true
+    if (result) return true
     onErrorRef.current('当前项目的改动还没保存，已留在这个项目；请稍后再试')
     return false
   }, [saveNow])
@@ -836,6 +1001,8 @@ export function useStudioProject(options: {
   return {
     loaded,
     sessionKey,
+    sessionRef: token,
+    copyingRef,
     projects,
     projectId,
     currentId: projectIdRef,
@@ -849,11 +1016,13 @@ export function useStudioProject(options: {
     saveError,
     setCanvases: editCanvases,
     setRunCanvases,
+    removeRunCanvas,
     updateCanvas,
     select,
     addCanvas,
     removeCanvas,
     saveNow,
+    saveAsCopy,
     openProject,
     newProject,
     createProject,

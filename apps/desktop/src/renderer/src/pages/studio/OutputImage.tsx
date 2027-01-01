@@ -1,7 +1,7 @@
 import { ImageOff } from 'lucide-react'
 import { useState } from 'react'
 import { cn } from '../../components/ui'
-import { cloverUrl } from '../../lib/clover'
+import { useCloverSrc } from '../../lib/clover'
 
 /** Result picture with a readable fallback when the file on disk is gone. */
 export function OutputImage({
@@ -16,6 +16,7 @@ export function OutputImage({
   compact?: boolean
 }): React.JSX.Element {
   const [broken, setBroken] = useState(false)
+  const src = useCloverSrc(path)
   if (broken) {
     return (
       <span
@@ -26,13 +27,5 @@ export function OutputImage({
       </span>
     )
   }
-  return (
-    <img
-      src={cloverUrl(path)}
-      alt={alt}
-      draggable={false}
-      onError={() => setBroken(true)}
-      className={cn('size-full object-cover', className)}
-    />
-  )
+  return <img src={src} alt={alt} draggable={false} onError={() => setBroken(true)} className={cn('size-full object-cover', className)} />
 }
