@@ -4,7 +4,7 @@ import { Ipc } from '@shared/channels'
 import { chapterProgress } from '@shared/manga/queue'
 import type { MangaSeries } from '@shared/manga/model'
 import { call } from '../../lib/api'
-import { cloverUrl } from '../../lib/clover'
+import { CloverImage } from '../../components/common/CloverImage'
 import { Notice } from '../../components/common/Notice'
 import { Button, EmptyState, LoadingRow, PageHeader, PageScroll, Pill, Tabs, useToast } from '../../components/ui'
 import { CharactersTab } from './CharactersTab'
@@ -115,8 +115,8 @@ function SeriesHome({ onOpen }: { onOpen: (id: string) => void }): React.JSX.Ele
 function SeriesCover({ path }: { path: string | null }): React.JSX.Element {
   const [failed, setFailed] = useState(false)
   return path && !failed ? (
-    <img
-      src={cloverUrl(path)}
+    <CloverImage
+      path={path}
       alt=""
       draggable={false}
       onError={() => setFailed(true)}

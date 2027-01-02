@@ -7,6 +7,7 @@ import { legacyAssistantProviderId, listProviders } from './ai'
 import { pinSeriesProvider } from './manga'
 import type { Settings } from '@shared/types'
 import { isInside, paths, setEngineRoot } from '../lib/paths'
+import { isNetworkPath } from '../lib/localPath'
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
@@ -131,13 +132,20 @@ export function getSettings(): Settings {
       mossBotEnabled: parsed.mossBotEnabled === true,
       modelDirectories: { ...DEFAULT_SETTINGS.modelDirectories, ...parsed.modelDirectories },
       modelSources: Array.isArray(parsed.modelSources)
-        ? parsed.modelSources.filter(
-            (source) =>
-              source &&
-              typeof source.id === 'string' &&
-              typeof source.path === 'string' &&
-              ['comfyui', 'webui', 'forge', 'custom'].includes(source.kind),
-          )
+        ? parsed.modelSources
+            .filter(
+              (source) =>
+                source &&
+                typeof source.id === 'string' &&
+                typeof source.path === 'string' &&
+                ['comfyui', 'webui', 'forge', 'custom'].includes(source.kind),
+            )
+            // Historic network sources could only have been added through the desktop folder picker
+            // (the old code threw for anything else), so upgrading grants that prior choice again.
+            // Web policy still has no authorized roots and keeps refusing them.
+            .map((source) =>
+              isNetworkPath(source.path) && source.desktopAuthorized !== true ? { ...source, desktopAuthorized: true } : source,
+            )
         : [],
       gpuProfileOverrides: parsed.gpuProfileOverrides ?? DEFAULT_SETTINGS.gpuProfileOverrides,
     }

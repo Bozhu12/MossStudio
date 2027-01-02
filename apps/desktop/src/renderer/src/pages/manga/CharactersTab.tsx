@@ -4,7 +4,7 @@ import { Ipc } from '@shared/channels'
 import { emptyCharacter, newId, type MangaCharacter, type MangaImage, type MangaSeries } from '@shared/manga/model'
 import { call } from '../../lib/api'
 import { PreviewButton } from '../../components/common/ImageLightbox'
-import { cloverUrl } from '../../lib/clover'
+import { CloverImage } from '../../components/common/CloverImage'
 import {
   Button,
   ConfirmDialog,
@@ -89,8 +89,8 @@ export function CharactersTab({ series, update }: { series: MangaSeries; update:
               onClick={() => setSelectedId(character.id)}
               leading={
                 character.references[0] ? (
-                  <img
-                    src={cloverUrl(character.references[0].path)}
+                  <CloverImage
+                    path={character.references[0].path}
                     alt=""
                     className="size-8 rounded-md bg-[var(--image-placeholder)] object-cover"
                   />
@@ -189,7 +189,7 @@ function CharacterEditor({
                 title="角色参考图"
                 gallery={character.references.map((ref) => ({ ...ref, title: '角色参考图' }))}
               >
-                <img src={cloverUrl(image.path)} alt={`参考图 ${index + 1}`} className="size-full object-cover" />
+                <CloverImage path={image.path} alt={`参考图 ${index + 1}`} className="size-full object-cover" />
               </PreviewButton>
               <IconButton
                 label={`移除参考图 ${index + 1}`}

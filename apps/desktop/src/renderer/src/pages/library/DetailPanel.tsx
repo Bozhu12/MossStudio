@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { Ipc } from '@shared/channels'
 import type { GalleryDetail, GalleryItem } from '@shared/types'
 import { call } from '../../lib/api'
-import { cloverUrl } from '../../lib/clover'
+import { CloverImage } from '../../components/common/CloverImage'
 import { buildReuseRequest, buildStartPictureRequest, canReuse } from '../../lib/studioReuse'
 import { useApp } from '../../store'
 import { openImagePreview } from '../../components/common/ImageLightbox'
@@ -150,7 +150,7 @@ export function DetailPanel({
             })
           }
         >
-          <img key={item.path} src={cloverUrl(item.path)} alt={item.name} className="size-full object-contain" />
+          <CloverImage key={item.path} path={item.path} alt={item.name} className="size-full object-contain" />
         </button>
 
         <div className="min-w-0">

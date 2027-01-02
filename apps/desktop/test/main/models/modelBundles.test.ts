@@ -3,6 +3,7 @@ import { basename, dirname, join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ModelBinding, ModelEntry, Settings } from '@shared/types'
 import { DEFAULT_SETTINGS } from '@main/services/settings'
+import { resolveSourcePolicy } from '@main/lib/localPath'
 import { useTempDataRoot } from '@test/helpers/tempDir'
 import { cacheDirFor, installOnDisk, rawModel, testSettings, writeCatalog } from './modelFixtures'
 
@@ -298,7 +299,8 @@ describe('prepareModelSource', () => {
     ]
     shared.paths.set('shared-full', folder)
     const sharedBinding: ModelBinding = { bundleId: 'shared-full', dit: 'shared-full', textEncoder: 'shared-full', vae: 'shared-full' }
-    expect(await bundles.prepareModelSource(sharedBinding, settings)).toEqual({
+    const desktop = resolveSourcePolicy(settings, false)
+    expect(await bundles.prepareModelSource(sharedBinding, settings, desktop)).toEqual({
       model: folder,
       bundle: expect.objectContaining({ id: 'shared-full' }),
       directFolder: true,
@@ -306,7 +308,7 @@ describe('prepareModelSource', () => {
     expect(existsSync(join(modelsRoot(), 'bundles'))).toBe(false)
     shared.paths.clear()
     models.invalidateCatalog()
-    await expect(bundles.prepareModelSource(sharedBinding, settings)).rejects.toThrow('找不到「moss」的文件')
+    await expect(bundles.prepareModelSource(sharedBinding, settings, desktop)).rejects.toThrow('找不到「moss」的文件')
   })
 
   it('materializes a diffusers bundle for downloaded components', async () => {

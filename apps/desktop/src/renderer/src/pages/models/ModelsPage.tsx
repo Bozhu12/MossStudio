@@ -53,6 +53,9 @@ import { MODEL_READY_TEXT } from '../../lib/format'
 /** Until the catalog is read, downloads are named after their own labels. */
 const EMPTY_CATALOG: Pick<Catalog, 'bundles' | 'models' | 'adapters'> = { bundles: [], models: [], adapters: [] }
 
+/** The LAN web page cannot manage shared folders (modelSources* RPCs are desktop-only). */
+const isWebPage = (): boolean => Boolean((globalThis as unknown as { clover?: { web?: boolean } }).clover?.web)
+
 type Tab = 'models' | 'lora' | 'downloads'
 
 const sharedRoleLabels: Record<ModelSourceFile['role'], string> = {
@@ -118,6 +121,7 @@ function ModelsTab({
   preferredBundleId: string | null
 }): React.JSX.Element {
   const [deleting, setDeleting] = useState<ModelBundle | null>(null)
+  const webPage = isWebPage()
   const [sources, setSources] = useState<ModelSourceStatus[]>([])
   const [showIncompatible, setShowIncompatible] = useState(false)
   const settings = useApp((state) => state.settings)
@@ -253,10 +257,12 @@ function ModelsTab({
 
       {location.kind === 'local' ? (
         <>
-          <Section title="共享模型目录">
-            <ModelSources onSources={setSources} />
-          </Section>
-          {sources.length || sharedModels.length ? (
+          {!webPage ? (
+            <Section title="共享模型目录">
+              <ModelSources onSources={setSources} />
+            </Section>
+          ) : null}
+          {webPage || sources.length || sharedModels.length ? (
             <Section
               title="可用模型"
               description="来自共享目录的兼容文件，单文件部件组合后即可在创作中使用。"

@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { resolveSourcePolicy } from '../lib/localPath'
 import { isSharedModelId } from '@shared/sharedModels'
 import type { OnboardingStatus, OnboardingStep, Settings } from '@shared/types'
 import { paths } from '../lib/paths'
@@ -16,8 +17,13 @@ import { cliBundleProblem, type CliEngineKind } from '@shared/cliEngine'
 import { isCliEngine } from '@shared/enginePackages'
 import { bestBundleFor, bundleWeightProblem, generationGpus, isFp16Dit, isLocalOnlyBundle } from '@shared/bundleFit'
 
-export async function getOnboardingStatus(settings: Settings, hostId = 'local'): Promise<OnboardingStatus> {
-  const catalog = await getCatalog(settings, true)
+export async function getOnboardingStatus(
+  settings: Settings,
+  hostId = 'local',
+  options: { web?: boolean } = {},
+): Promise<OnboardingStatus> {
+  const policy = resolveSourcePolicy(settings, options.web === true)
+  const catalog = await getCatalog(settings, true, policy)
   let installed = new Set(catalog.models.filter((model) => model.installed).map((model) => model.id))
   let deviceReady: boolean
   let deviceDetail: string
@@ -53,7 +59,7 @@ export async function getOnboardingStatus(settings: Settings, hostId = 'local'):
           model.format !== 'comfyui' &&
           !isFp16Dit(model) &&
           (!cliKind || model.precision === 'bf16'),
-      ) || (await legacyModelReady(join(paths.hub(settings.modelsRoot), 'models--OpenMOSS-Team--MOSS-Image-SFT')))
+      ) || (await legacyModelReady(join(paths.hub(settings.modelsRoot), 'models--OpenMOSS-Team--MOSS-Image-SFT'), policy))
   } else {
     const host = getTrainingHost(settings, hostId)
     if (!host || host.kind !== 'ssh') throw new Error('SSH 主机已移除，请重新选择准备位置')
@@ -106,7 +112,7 @@ export async function getOnboardingStatus(settings: Settings, hostId = 'local'):
   const modelIds = bundle ? ids(bundle) : []
   const bundleName = bundle?.name
   const shared = modelIds.filter(isSharedModelId)
-  const gone = choice && (!bundle || (await Promise.all(shared.map(resolveSharedWeight))).some((path) => !path))
+  const gone = choice && (!bundle || (await Promise.all(shared.map((id) => resolveSharedWeight(id, policy)))).some((path) => !path))
   const modelCount = fullModelReady ? modelIds.length : modelIds.filter((id) => installed.has(id)).length
   const modelReady = !gone && (fullModelReady || (modelIds.length > 0 && modelCount === modelIds.length))
   // What is still to download, counted like the check before each download starts (a partial download counts its .part files).
@@ -114,7 +120,10 @@ export async function getOnboardingStatus(settings: Settings, hostId = 'local'):
   const missingParts = gone ? [] : catalog.models.filter((model) => modelIds.includes(model.id) && !installed.has(model.id))
   const sizeBytes =
     hostId === 'local'
-      ? (await Promise.all(missingParts.map((model) => modelMissingBytes(settings, model)))).reduce((total, bytes) => total + bytes, 0)
+      ? (await Promise.all(missingParts.map((model) => modelMissingBytes(settings, model, policy)))).reduce(
+          (total, bytes) => total + bytes,
+          0,
+        )
       : missingParts.reduce((total, model) => total + model.sizeBytes, 0)
   const partialModel =
     modelCount > 0 ||
