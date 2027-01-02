@@ -208,7 +208,7 @@ describe('local path guard before filesystem access', () => {
       { initImage: { path: network, strength: 0.5 } },
       { imageRoots: [network], controlAdapters: [] },
     ).catch((error: unknown) => error as { code?: string; message?: string })
-    expect(strict).toMatchObject({ code: 'E_INPUT_PATH', message: expect.stringContaining('网络位置') })
+    expect(strict).toMatchObject({ code: 'E_INPUT', message: expect.stringContaining('网络位置') })
 
     const features = {
       preview: false,

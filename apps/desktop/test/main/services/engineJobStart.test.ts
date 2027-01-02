@@ -81,7 +81,7 @@ describe('startRequestedEngineJob', () => {
     await expect(
       start.startRequestedEngineJob({ ...base, adapters: [], initImage: { path: network, strength: 0.5 } }),
     ).rejects.toMatchObject({
-      code: 'E_INPUT_PATH',
+      code: 'E_INPUT',
       message: expect.stringContaining('网络位置'),
     })
     const outputs = join(dataRoot(), 'outputs')

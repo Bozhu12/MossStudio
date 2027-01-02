@@ -59,7 +59,7 @@ async function checkImage(path: string, label: string, roots: () => Promise<stri
   const name = basename(path)
   const status = await resolveLocalPathStatus(path)
   if (status.status === 'unsafe') {
-    throw codedError('E_INPUT_PATH', `${label}「${name}」不能是网络位置或指向网络的链接，请重新选择图片`)
+    throw codedError('E_INPUT', `${label}「${name}」不能是网络位置或指向网络的链接，请重新选择图片`)
   }
   const real = status.status === 'ok' ? status.path : null
   let file = false
