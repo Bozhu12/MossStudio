@@ -125,10 +125,7 @@ if (smoke || screenshot) {
 async function runSmoke(): Promise<void> {
   const settings = getSettings()
   const started = Date.now()
-  const [env, catalog] = await Promise.all([
-    scanEnvironment(settings),
-    getCatalog(settings, false, resolveSourcePolicy(settings, false)),
-  ])
+  const [env, catalog] = await Promise.all([scanEnvironment(settings), getCatalog(settings, false, resolveSourcePolicy(settings, false))])
   const updates = updaterSummary()
   console.log(
     JSON.stringify(
