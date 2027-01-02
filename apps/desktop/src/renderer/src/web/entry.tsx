@@ -3,21 +3,7 @@ import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, Input } from '../components/ui'
 import { installWebBridge } from './bridge'
-
-const TOKEN_KEY = 'mossstudio.web.token'
-
-function readToken(): string {
-  const url = new URL(window.location.href)
-  localStorage.removeItem(TOKEN_KEY)
-  const fragment = url.hash.startsWith('#token=') ? url.hash.slice(1) : ''
-  const fromFragment = fragment ? new URLSearchParams(fragment).get('token') : null
-  if (fromFragment) {
-    sessionStorage.setItem(TOKEN_KEY, fromFragment)
-    window.history.replaceState({}, '', url.pathname + url.search + '#/studio')
-    return fromFragment
-  }
-  return sessionStorage.getItem(TOKEN_KEY) ?? ''
-}
+import { readEntryToken, WEB_TOKEN_KEY as TOKEN_KEY } from './entryToken'
 
 function Connect({ onSubmit }: { onSubmit: (token: string) => void }): React.JSX.Element {
   const [draft, setDraft] = useState('')
@@ -45,7 +31,7 @@ document.documentElement.dataset.theme = window.matchMedia('(prefers-color-schem
 const root = createRoot(document.getElementById('root')!)
 
 function boot(): void {
-  const token = readToken()
+  const token = readEntryToken()
   if (!token) {
     root.render(
       <Connect

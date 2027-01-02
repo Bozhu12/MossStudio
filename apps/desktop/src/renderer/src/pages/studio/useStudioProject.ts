@@ -19,7 +19,7 @@ import {
   type HistoryStep,
   type TurnState,
 } from './history'
-import { foldedRunIds, withoutUnstartedRuns } from './runs'
+import { foldedRunIds, withoutUnfinishedRuns, withoutUnstartedRuns } from './runs'
 import { UNTITLED_PROJECT, nextProjectName } from './defaults'
 import { useLiveState } from './useLiveState'
 
@@ -219,6 +219,8 @@ export interface StudioProject {
 export function useStudioProject(options: {
   jobs: readonly JobRecord[]
   onError: (message: string) => void
+  /** One-off, non-blocking light notice (for example a copy that was made but not adopted). */
+  onNotice?: (message: string) => void
   /** False while the Studio page is hidden; keyboard shortcuts are ignored then. */
   active?: boolean
   client?: StudioClient
@@ -226,6 +228,8 @@ export function useStudioProject(options: {
   const client = options.client ?? electronStudioClient
   const onErrorRef = useRef(options.onError)
   onErrorRef.current = options.onError
+  const onNoticeRef = useRef(options.onNotice)
+  onNoticeRef.current = options.onNotice
 
   const [loaded, setLoaded] = useState(false)
   const [sessionKey, setSessionKey] = useState(0)
@@ -456,9 +460,10 @@ export function useStudioProject(options: {
     const sourceProjectId = projectIdRef.current
     const run = async (): Promise<ProjectDocument | null> => {
       try {
-      const list = canvasesRef.current
+      const list = withoutUnfinishedRuns(canvasesRef.current)
       if (list.length === 0) return null
-      const selected = selectedRef.current
+      const wanted = selectedRef.current
+      const selected = list.some((canvas) => canvas.id === wanted) ? wanted : (list.find((canvas) => canvas.kind === 'layout')?.id ?? list[0]!.id)
       const baseName = (projectNameRef.current.trim() || UNTITLED_PROJECT).slice(0, 190)
       const name = `${baseName} 副本`
       const copyFrom = projectIdRef.current
@@ -476,9 +481,14 @@ export function useStudioProject(options: {
           ...(copyFrom ? { copyAssetsFrom: copyFrom } : {}),
           ...(held.length ? { keepMasks: held } : {}),
         })
-        // Another project was opened while the copy was being written: never adopt its result here.
-        if (token.current !== sourceSession || projectIdRef.current !== sourceProjectId) return null
-        const savedCanvases = Array.isArray(saved.canvases) ? saved.canvases : list
+        // Another project was opened while the copy was being written: never adopt its result here,
+        // but the server did make the copy — refresh the list and say so once.
+        if (token.current !== sourceSession || projectIdRef.current !== sourceProjectId) {
+          void refreshProjects()
+          onNoticeRef.current?.(saved.name ? `副本「${saved.name}」已建在项目列表里` : '副本已建在项目列表里')
+          return null
+        }
+        const savedCanvases = withoutUnfinishedRuns(Array.isArray(saved.canvases) ? saved.canvases : list)
         const savedSelected = saved.selectedCanvasId ?? selected
         const liveName = projectNameRef.current.trim() || baseName
         // Switching to the copy is a new project session: queued saves and runs from the original are dropped.
@@ -525,8 +535,9 @@ export function useStudioProject(options: {
         }
         setCanvases((previous) => {
           if (!editedDuringSave) return savedCanvases
-          let changed = false
-          const next = previous.map((canvas) => {
+          const kept = withoutUnfinishedRuns(previous)
+          let changed = kept.length !== previous.length
+          const next = kept.map((canvas) => {
             const sentCanvas = sentById.get(canvas.id)
             const savedCanvas = savedById.get(canvas.id)
             let updated = canvas

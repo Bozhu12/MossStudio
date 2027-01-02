@@ -213,6 +213,29 @@ export function unstartedRunIds(
     .map((canvas) => canvas.id)
 }
 
+/** A result placeholder of a run that has not produced a picture yet (starting, queued, running or failed without one). */
+export function isUnfinishedRun(canvas: ProjectCanvas): boolean {
+  return canvas.kind === 'result' && !canvas.outputs?.length
+}
+
+/**
+ * The canvases without unfinished run placeholders. Layout canvases and completed
+ * result cards stay as they are; a `shownOutput` pointing at a removed run is cleared.
+ */
+export function withoutUnfinishedRuns(canvases: readonly ProjectCanvas[]): ProjectCanvas[] {
+  const removed = new Set(canvases.filter(isUnfinishedRun).map((canvas) => canvas.id))
+  if (!removed.size) return [...canvases]
+  return canvases
+    .filter((canvas) => !removed.has(canvas.id))
+    .map((canvas) => {
+      if (canvas.shownOutput?.canvasId && removed.has(canvas.shownOutput.canvasId)) {
+        const { shownOutput: _shown, ...rest } = canvas
+        return rest
+      }
+      return canvas
+    })
+}
+
 /** The canvases without the runs `unstartedRunIds` names; the same list when there are none. */
 export function withoutUnstartedRuns(
   canvases: ProjectCanvas[],

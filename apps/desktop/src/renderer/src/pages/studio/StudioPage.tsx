@@ -187,7 +187,7 @@ export function StudioPage(): React.JSX.Element {
   const board = useRef<BoardHandle>(null)
   const shown = useIsShown(root)
   const notifyError = useCallback((message: string) => toast.push(message, 'error'), [toast])
-  const project = useStudioProject({ jobs, onError: notifyError, active: shown })
+  const project = useStudioProject({ jobs, onError: notifyError, onNotice: (message) => toast.push(message, 'info'), active: shown })
   const [edit, setEdit] = useState<{ path: string; session: number } | null>(null)
   const openEdit = useCallback((path: string) => setEdit({ path, session: project.sessionKey }), [project.sessionKey])
   useEffect(() => {

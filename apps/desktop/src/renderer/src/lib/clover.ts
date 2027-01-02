@@ -26,6 +26,30 @@ function directSrc(file: string | undefined, seq?: number): string | undefined {
   return webClover()?.web ? undefined : cloverUrl(file, seq)
 }
 
+/** The local picture path inside a clover:// or /api/studio/picture URL, when it is one. */
+export function cloverPathOf(src: string | undefined): string | undefined {
+  if (!src) return undefined
+  const query = src.startsWith('clover://local?')
+    ? src.slice('clover://local?'.length)
+    : src.startsWith('/api/studio/picture?')
+      ? src.slice('/api/studio/picture?'.length)
+      : ''
+  if (!query) return undefined
+  return new URLSearchParams(query.split('#')[0]).get('path') ?? undefined
+}
+
+/**
+ * Resolves a clover picture URL (clover://, /api/studio/picture or a direct data:/blob: URL)
+ * into something an <img> can load in this runtime: in the web page the path is fetched with
+ * the Authorization header and shown through a cached blob: URL.
+ */
+export function useCloverPictureSrc(src: string | undefined, seq?: number): string | undefined {
+  const path = cloverPathOf(src)
+  const direct = path === undefined ? src : undefined
+  const fromFile = useCloverSrc(direct ?? path, seq)
+  return direct ?? fromFile
+}
+
 export function useCloverSrc(file: string | undefined, seq?: number): string | undefined {
   const direct = directSrc(file, seq)
   const key = `${file ?? ''}\0${seq ?? ''}`
