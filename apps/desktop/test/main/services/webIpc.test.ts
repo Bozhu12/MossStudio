@@ -294,4 +294,45 @@ describe('webIpc settings permission boundary', () => {
       webIpcInvoke({ channel: 'projectSave', payload: { name: '副本2', canvases: [], copyAssetsFrom: 'project-missing' } }),
     ).rejects.toThrow(/原项目不存在/)
   })
+
+  it('projects engineStatus so engine binary paths and raw install errors never reach the web page', async () => {
+    const crafted = {
+      state: 'ready',
+      path: 'D:\\engines\\mossinfer\\moss-server.exe',
+      devices: [
+        {
+          deviceUuid: 'gpu-0',
+          name: 'RTX 4060',
+          packageId: 'cu13',
+          path: 'D:\\engines\\mossinfer\\moss-server.exe',
+        },
+      ],
+      installing: { phase: 'downloading', percent: 42, version: 'v2.4.0' },
+      lastAttempt: {
+        at: '2026-01-01T00:00:00.000Z',
+        version: 'v2.4.0',
+        error: "EACCES: permission denied, mkdir '/media/alice/SSD/engines/downloads'",
+      },
+    }
+    vi.doMock('@main/services/engineReadiness', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('@main/services/engineReadiness')>()),
+      engineReadiness: async () => crafted,
+      invalidateEngineReadiness: () => undefined,
+    }))
+    try {
+      const { webIpcInvoke } = await load()
+      const status = (await webIpcInvoke({ channel: 'engineStatus' })) as Record<string, unknown>
+      const text = JSON.stringify(status)
+      expect(text).not.toMatch(/D:\\|\/media\/|alice|serverPath/i)
+      expect(status).toMatchObject({
+        state: 'ready',
+        path: null,
+        devices: [{ deviceUuid: 'gpu-0', name: 'RTX 4060', packageId: 'cu13', path: null }],
+        installing: { phase: 'downloading', percent: 42, version: 'v2.4.0' },
+      })
+      expect((status['lastAttempt'] as { error?: string }).error).toContain('请在桌面端查看安装详情')
+    } finally {
+      vi.doUnmock('@main/services/engineReadiness')
+    }
+  })
 })

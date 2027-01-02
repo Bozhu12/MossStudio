@@ -1,7 +1,13 @@
 import { Events } from '@shared/channels'
 import { schemas } from '@shared/schemas'
 import type { ManagedHost } from '@shared/types'
-import { webControlAdaptersView, webMossInferDownloadView, webSettingsPatch, webSettingsView } from '@shared/webPolicy'
+import {
+  webControlAdaptersView,
+  webEngineReadinessView,
+  webMossInferDownloadView,
+  webSettingsPatch,
+  webSettingsView,
+} from '@shared/webPolicy'
 import { codedError } from '../lib/codedError'
 import { emit } from '../lib/events'
 import { DENY_SOURCE_POLICY, resolveLocalPathStatus } from '../lib/localPath'
@@ -46,7 +52,7 @@ export async function webIpcInvoke(params: Record<string, unknown>): Promise<unk
       return webSettingsView(settings)
     }
     case 'engineStatus':
-      return engineReadiness()
+      return webEngineReadinessView(await engineReadiness())
     case 'engineFeatures':
       return getEngineFeatures(input as never)
     case 'gpuInventory':

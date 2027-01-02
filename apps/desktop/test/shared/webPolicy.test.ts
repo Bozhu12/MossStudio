@@ -5,7 +5,9 @@ import {
   WEB_CORS_ALLOW_HEADERS,
   isWebBlockedApiRoute,
   isWebEventChannel,
+  stripPathLikeText,
   webControlAdaptersView,
+  webEngineReadinessView,
   webEventPayload,
   webJobView,
   webModelsView,
@@ -300,6 +302,54 @@ describe('web settings policy', () => {
     expect(catalogView.adapters[0]!.notes).not.toContain('own.safetensors')
   })
 
+  it('scrubs linux mount paths and paths with spaces without touching http(s) links', () => {
+    expect(stripPathLikeText("EACCES: permission denied, mkdir '/media/alice/SSD/engines/downloads'")).not.toMatch(
+      /\/media|alice|engines/i,
+    )
+    expect(stripPathLikeText('LoRA /run/media/alice/Work/custom.safetensors')).not.toMatch(/run\/media|alice|custom/i)
+    expect(stripPathLikeText('模型 /data/models/my.safetensors')).not.toMatch(/data\/models|my\.safetensors/i)
+    expect(stripPathLikeText('C:\\Users\\Jane Doe\\Private\\x.safetensors')).not.toContain('Doe')
+    expect(stripPathLikeText('C:\\Users\\Jane Doe\\Private\\x.safetensors，不复制、不移动。')).toBe('，不复制、不移动。')
+    expect(stripPathLikeText('使用电脑上的文件 C:\\Users\\Jane Doe\\Private\\x.safetensors，不复制、不移动。')).toBe(
+      '使用电脑上的文件，不复制、不移动。',
+    )
+    expect(stripPathLikeText('https://example.org/abc')).toBe('https://example.org/abc')
+    expect(stripPathLikeText('见 https://example.org/abc，下载 D:\\models\\x.safetensors')).toBe(
+      '见 https://example.org/abc，下载',
+    )
+    expect(stripPathLikeText('file:///C:/x/y')).toBe('')
+    expect(stripPathLikeText('file://nas/share/x')).toBe('')
+    expect(stripPathLikeText('/home/me/work')).toBe('')
+    expect(stripPathLikeText('和/或')).toBe('和/或')
+  })
+
+  it('projects engine readiness without engine binary paths or raw install errors', () => {
+    const state = {
+      state: 'ready',
+      path: 'D:\\engines\\mossinfer\\moss-server.exe',
+      devices: [
+        { deviceUuid: 'gpu-0', name: 'RTX 4060', packageId: 'cu13', path: 'D:\\engines\\mossinfer\\moss-server.exe' },
+      ],
+      installing: { phase: 'downloading', percent: 42, version: 'v2.4.0' },
+      lastAttempt: {
+        at: '2026-01-01T00:00:00.000Z',
+        version: 'v2.4.0',
+        error: "EACCES: permission denied, mkdir '/media/alice/SSD/engines/downloads'",
+      },
+    }
+    const view = webEngineReadinessView(state as never)
+    const text = JSON.stringify(view)
+    expect(text).not.toMatch(/D:\\|\/media\/|alice|serverPath/i)
+    expect(view).toMatchObject({
+      state: 'ready',
+      path: null,
+      devices: [{ deviceUuid: 'gpu-0', name: 'RTX 4060', packageId: 'cu13', path: null }],
+      installing: { phase: 'downloading', percent: 42, version: 'v2.4.0' },
+    })
+    expect(view.lastAttempt?.at).toBe('2026-01-01T00:00:00.000Z')
+    expect(view.lastAttempt?.error).toContain('请在桌面端查看安装详情')
+  })
+
   it('projects mossInferDownload events to non-path progress fields only', () => {
     const state = {
       channel: 'stable',
@@ -331,9 +381,20 @@ describe('web settings policy', () => {
         step: { index: 0, count: 2, packageId: 'cu13' },
         failedPhase: 'downloading',
       })
+      expect(payload['error']).toBe('引擎下载或安装未完成，请在桌面端查看详情')
+      expect(payload['note']).toBe('引擎下载或安装进行中，请在桌面端查看详情')
       const text = JSON.stringify(payload)
       expect(text).not.toContain('serverPath')
       expect(text).not.toMatch(/D:\\|file:\/\/\//i)
+    }
+    const mediaError = webEventPayload(Events.mossInferDownload, {
+      ...state,
+      error: "EACCES: permission denied, mkdir '/media/alice/SSD/engines/downloads'",
+    })
+    expect(mediaError.forward).toBe(true)
+    if (mediaError.forward) {
+      expect(JSON.stringify(mediaError.payload)).not.toMatch(/\/media\/|alice|engines/i)
+      expect((mediaError.payload as Record<string, unknown>)['error']).toBe('引擎下载或安装未完成，请在桌面端查看详情')
     }
   })
 

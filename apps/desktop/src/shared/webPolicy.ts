@@ -5,6 +5,7 @@ import type {
   ControlAdapterEntry,
   JobParams,
   JobRecord,
+  EngineReadiness,
   ModelEntry,
   MossInferDownloadState,
   Settings,
@@ -110,23 +111,35 @@ export function isWebEventChannel(channel: string): boolean {
   return WEB_EVENT_SET.has(channel)
 }
 
-const LOCAL_PATH_LIKE = /^(?:[A-Za-z]:[\\/]|\\\\|\/\/|\/|file:\/\/\/|~\/)/i
+const LOCAL_PATH_LIKE = /^(?:[A-Za-z]:[\\/]|\\\\|\/\/|\/|file:\/\/|~\/)/i
 
 function looksLikeLocalPath(value: string | undefined): boolean {
-  return Boolean(value && LOCAL_PATH_LIKE.test(value))
+  if (!value) return false
+  if (/^(?:https?|wss?):\/\//i.test(value)) return false
+  return LOCAL_PATH_LIKE.test(value)
 }
 
-/** A path-shaped substring inside free text (notes/errors): drive, UNC, URL, or POSIX home/system paths. */
+/** A path-shaped substring inside free text: drive/UNC, file URL, POSIX home/mount/system paths (spaces included). */
 const PATH_TEXT_TOKEN =
-  /(?:file:\/\/[^\s，。；;、）)】\]'"]+|[A-Za-z]:[\\/][^\s，。；;、）)】\]'"]+|\\\\[^\s，。；;、）)】\]'"]+|\/\/[^\s，。；;、）)】\]'"]+|~\/[^\s，。；;、）)】\]'"]+|\/(?:Users|home|mnt|Volumes|var|opt|private|tmp)\/[^\s，。；;、）)】\]'"]+)/gi
+  /(?:file:\/\/[^\r\n'"，。；;、（）()【】\[\]]+|(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\r\n'"，。；;、（）()【】\[\]]+|\\\\[^\r\n'"，。；;、（）()【】\[\]]+|\/\/[^\r\n'"，。；;、（）()【】\[\]]+|~\/[^\r\n'"，。；;、（）()【】\[\]]+|(?<![\w])\/(?:Users|home|mnt|media|run|Volumes|var|opt|private|tmp|data|srv|root)(?:\/[^\r\n'"，。；;、（）()【】\[\]]*)?)/gi
 
-/** Removes local/UNC path fragments from a free-text note without changing the rest of the sentence. */
+/** Legitimate network URLs must survive path scrubbing untouched. */
+const URL_TEXT_TOKEN = /(?:https?|wss?):\/\/[^\s'"“”‘’，。；;、（）()【】\[\]]+/gi
+
+/** Removes local/UNC path fragments from a free-text note without touching http(s)/ws(s) links. */
 export function stripPathLikeText(text: string): string {
-  const cleaned = text
+  const urls: string[] = []
+  const protectedText = text.replace(URL_TEXT_TOKEN, (url) => {
+    const token = `@@WEBURL${urls.length}@@`
+    urls.push(url)
+    return token
+  })
+  let cleaned = protectedText
     .replace(PATH_TEXT_TOKEN, '')
     .replace(/\s+([，。；、])/g, '$1')
     .replace(/\s{2,}/g, ' ')
     .trim()
+  for (let index = 0; index < urls.length; index += 1) cleaned = cleaned.replace(`@@WEBURL${index}@@`, urls[index]!)
   return cleaned === text ? text : cleaned
 }
 
@@ -210,10 +223,44 @@ export function webMossInferDownloadView(state: MossInferDownloadState): MossInf
     ...(state.architecture !== undefined ? { architecture: state.architecture } : {}),
     ...(state.packages !== undefined ? { packages: state.packages } : {}),
     ...(state.step !== undefined ? { step: state.step } : {}),
-    ...(state.note !== undefined ? { note: stripPathLikeText(state.note) } : {}),
-    ...(state.error !== undefined ? { error: stripPathLikeText(state.error) } : {}),
+    // Raw filesystem errors (EACCES/ENOENT, custom engine folders) are replaced, never regex-scrubbed through.
+    ...(state.note !== undefined && state.note !== ''
+      ? {
+          note:
+            stripPathLikeText(state.note) === state.note
+              ? state.note
+              : '引擎下载或安装进行中，请在桌面端查看详情',
+        }
+      : {}),
+    ...(state.error !== undefined && state.error !== ''
+      ? { error: '引擎下载或安装未完成，请在桌面端查看详情' }
+      : {}),
     ...(state.failedPhase !== undefined ? { failedPhase: state.failedPhase } : {}),
     updatedAt: state.updatedAt,
+  }
+}
+
+/**
+ * Engine readiness for the web page: state, device identities, packages and install progress stay;
+ * the engine binary paths and raw historic install error paths are removed.
+ */
+export function webEngineReadinessView(state: EngineReadiness): EngineReadiness {
+  return {
+    ...state,
+    path: null,
+    ...(state.devices !== undefined
+      ? { devices: state.devices.map((device) => ({ ...device, path: null })) }
+      : {}),
+    ...(state.lastAttempt !== undefined
+      ? {
+          lastAttempt: {
+            ...state.lastAttempt,
+            ...(state.lastAttempt.error
+              ? { error: '引擎安装未完成，请在桌面端查看安装详情' }
+              : {}),
+          },
+        }
+      : {}),
   }
 }
 
