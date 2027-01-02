@@ -40,7 +40,8 @@ export interface E2eApp {
   start(): Promise<void>
   resize(width: number, height: number): Promise<void>
   calls<T = unknown>(channel: string): Promise<T[]>
-  screenshot(name: string): Promise<string>
+  screenshot(name: string, target?: Page): Promise<string>
+  openUrl(url: string, size?: { width: number; height: number }): Promise<Page>
 }
 
 async function launch(): Promise<{ electron: ElectronApplication; page: Page }> {
@@ -124,10 +125,37 @@ export function useApp(): E2eApp {
       async calls<T>(channel: string) {
         return page.evaluate((name) => window.__mock.callsTo(name), channel) as Promise<T[]>
       },
-      async screenshot(name: string) {
+      async openUrl(url: string, size = { width: 1440, height: 900 }) {
+        const before = new Set(electron.windows())
+        const next = electron.waitForEvent('window')
+        await electron.evaluate(
+          ({ BrowserWindow }, options) => {
+            const win = new BrowserWindow({
+              width: options.size.width,
+              height: options.size.height,
+              useContentSize: true,
+              show: true,
+              backgroundColor: '#1c1c1e',
+              webPreferences: { sandbox: false, contextIsolation: true, backgroundThrottling: false },
+            })
+            void win.loadURL(options.url)
+          },
+          { url, size },
+        )
+        const page = await next
+        page.setDefaultTimeout(8_000)
+        page.on('pageerror', (error) => console.error(`[web] ${error.stack ?? error.message}`))
+        page.on('console', (message) => {
+          if (message.type() === 'error') console.error(`[web console] ${message.text()}`)
+        })
+        if (before.has(page)) throw new Error('openUrl: did not get a fresh window')
+        return page
+      },
+      async screenshot(name: string, target?: Page) {
         const file = join(SHOTS_DIR, `${name}.png`)
-        await settle(page)
-        await page.screenshot({ path: file })
+        const shotPage = target ?? page
+        await settle(shotPage)
+        await shotPage.screenshot({ path: file })
         return file
       },
     })

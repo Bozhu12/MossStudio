@@ -26,3 +26,26 @@ export async function buildE2eApp(outDir: string): Promise<string> {
   })
   return outDir
 }
+
+export async function buildWebApp(outDir: string): Promise<string> {
+  await build({
+    configFile: false,
+    logLevel: 'warn',
+    root: r('src/renderer'),
+    base: './',
+    mode: 'production',
+    resolve: {
+      alias: { '@renderer': r('src/renderer/src'), '@shared': r('src/shared') },
+    },
+    plugins: [react(), tailwindcss()],
+    build: {
+      outDir,
+      emptyOutDir: true,
+      rollupOptions: { input: r('src/renderer/web.html') },
+      sourcemap: true,
+      chunkSizeWarningLimit: 10_000,
+      reportCompressedSize: false,
+    },
+  })
+  return outDir
+}
