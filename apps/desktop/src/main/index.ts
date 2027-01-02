@@ -73,6 +73,7 @@ import { initFeedbackService, recordPassiveFailure, recordUsageFeature, recordUs
 import { onTrainingJobEnded } from './services/training/run'
 import { armUpdateHealth, installPendingAtStart, startUpdater, stopUpdater, updaterSummary } from './update'
 import { downloadCustomModel, getCatalog, listDownloads } from './services/models'
+import { resolveSourcePolicy } from './lib/localPath'
 import { startRequestedEngineJob } from './services/engineJobStart'
 import { registerGalleryProtocol } from './services/gallery'
 import { createAppWindow, getWindow, openWindow } from './windows'
@@ -124,7 +125,10 @@ if (smoke || screenshot) {
 async function runSmoke(): Promise<void> {
   const settings = getSettings()
   const started = Date.now()
-  const [env, catalog] = await Promise.all([scanEnvironment(settings), getCatalog(settings)])
+  const [env, catalog] = await Promise.all([
+    scanEnvironment(settings),
+    getCatalog(settings, false, resolveSourcePolicy(settings, false)),
+  ])
   const updates = updaterSummary()
   console.log(
     JSON.stringify(
@@ -310,7 +314,7 @@ app
 
     if (scenario === 'model-catalog-fp16') {
       try {
-        const catalog = await getCatalog(getSettings(), true)
+        const catalog = await getCatalog(getSettings(), true, resolveSourcePolicy(getSettings(), false))
         const entries = catalog.models.filter((model) => model.id.includes('fp16-fixed'))
         console.log(
           JSON.stringify(
@@ -1274,7 +1278,7 @@ app
         const protocolReady = protocolCompatible(hello)
         const [instance] = await listInstances()
         if (!instance) throw new Error('.dev-data 里没有实例，先跑 --scenario=create')
-        const catalog = await getCatalog(getSettings(), true)
+        const catalog = await getCatalog(getSettings(), true, resolveSourcePolicy(getSettings(), false))
         const components = ['moss-sft-dit', 'qwen35-encoder', 'flux2-vae-small', 'moss-pipeline'].map((id) => ({
           id,
           state: catalog.models.find((m) => m.id === id)?.installState ?? 'absent',
