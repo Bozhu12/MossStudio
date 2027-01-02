@@ -167,14 +167,10 @@ export function deriveReadiness(input: ReadinessInput): Readiness {
       blockers.push({
         id: 'model-missing',
         message: '这个画面用的模型已经不在模型库里，请换一个模型',
-        action: web || installedBundles(input.catalog).length ? undefined : toModels,
+        action: installedBundles(input.catalog).length ? undefined : toModels,
       })
     } else if (!input.bundle.bundle) {
-      blockers.push({
-        id: 'model-none',
-        message: web ? '这台电脑还没有已安装的模型，请在桌面端模型页下载后再用网页创作' : '还没有可用的模型',
-        action: web ? undefined : toModels,
-      })
+      blockers.push({ id: 'model-none', message: '还没有可用的模型', action: toModels })
     } else if (!input.bundle.installed) {
       // The person's own file that moved is found again, not downloaded.
       const lost = lostFile(input.bundle.bundle, input.catalog.models)
@@ -182,17 +178,15 @@ export function deriveReadiness(input: ReadinessInput): Readiness {
         lost
           ? {
               id: 'model-file',
-              message: web
-                ? `「${input.bundle.bundle.name}」的模型文件已被移动，请在桌面端重新找到`
-                : lostFileText(input.bundle.bundle.name, lost),
-              action: web ? undefined : { label: '重新找到…', to: `/models?bundle=${encodeURIComponent(input.bundle.bundle.id)}` },
+              message: lostFileText(input.bundle.bundle.name, lost),
+              action: web
+                ? { label: '去模型库', to: '/models' }
+                : { label: '重新找到…', to: `/models?bundle=${encodeURIComponent(input.bundle.bundle.id)}` },
             }
           : {
               id: 'model-incomplete',
-              message: web
-                ? `「${input.bundle.bundle.name}」还没有下载完，请在桌面端完成下载`
-                : `「${input.bundle.bundle.name}」还没有下载完`,
-              action: web ? undefined : toModels,
+              message: `「${input.bundle.bundle.name}」还没有下载完`,
+              action: toModels,
             },
       )
     }
@@ -238,13 +232,24 @@ export function deriveReadiness(input: ReadinessInput): Readiness {
       })
     }
   } else if (!input.remote && !worker && input.engine && input.engine.state !== 'ready') {
+    // state is installation availability, not process warmth: once installed (state 'ready') a submission
+    // starts moss-server on demand (mossInfer.ensureEngine), so no run is blocked for an idle engine.
     const target = input.setupDone ? '/settings/devices' : '/setup'
-    if (web) {
-      const percent = input.engine.installing ? ` · ${Math.max(0, Math.min(100, Math.round(input.engine.installing.percent)))}%` : ''
-      blockers.push({ id: 'engine', message: `引擎未就绪${percent}，请在桌面端准备好引擎后再用网页生成` })
-    } else if (input.engine.installing) {
+    if (input.engine.installing) {
       const percent = Math.max(0, Math.min(100, Math.round(input.engine.installing.percent)))
-      blockers.push({ id: 'engine', message: `引擎正在安装 · ${percent}%`, action: { label: '查看', to: target } })
+      // Web shows the live progress (driven by mossInferDownload events); its settings page needs desktop-only
+      // engine RPCs, so no link there. Desktop keeps its 查看 shortcut.
+      blockers.push(
+        web
+          ? { id: 'engine', message: `引擎正在安装 · ${percent}%` }
+          : { id: 'engine', message: `引擎正在安装 · ${percent}%`, action: { label: '查看', to: target } },
+      )
+    } else if (web) {
+      // No engine at all is the only case a browser cannot fix: installing is a desktop-only operation.
+      blockers.push({
+        id: 'engine',
+        message: '这台电脑还没有安装推理引擎，请在电脑端安装 MossInfer；安装完成后这里会自动就绪',
+      })
     } else {
       blockers.push({ id: 'engine', message: '引擎未就绪', action: { label: input.setupDone ? '去设置' : '去准备', to: target } })
     }

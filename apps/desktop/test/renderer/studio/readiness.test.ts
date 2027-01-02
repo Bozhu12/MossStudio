@@ -140,19 +140,70 @@ describe('studio/readiness deriveReadiness', () => {
     expect(deriveReadiness(input({ catalog: null, bundle: resolveBundle(null, undefined, null), engine: null })).blockers).toEqual([])
   })
 
-  it('explains desktop preparation on the web page instead of linking to broken setup pages', () => {
+  it('lets the web page generate with an installed engine and never reports the old dead-end engine message', () => {
     const scope = globalThis as unknown as { clover?: unknown }
     const previous = scope.clover
     scope.clover = { ...(typeof previous === 'object' && previous ? previous : {}), web: true }
     try {
+      // installed engine (state ready), process not warmed yet: submission starts moss-server on demand, so no blocker.
+      expect(deriveReadiness(input({ engine: ready })).blockers).toEqual([])
       const missing: EngineReadiness = { state: 'missing', path: null }
-      expect(deriveReadiness(input({ engine: missing })).blockers).toEqual([
-        { id: 'engine', message: '引擎未就绪，请在桌面端准备好引擎后再用网页生成' },
-      ])
-      const cat = catalog({ models: [] })
-      const [model] = deriveReadiness(input({ catalog: cat, bundle: resolveBundle(cat, undefined, null) })).blockers
-      expect(model).toMatchObject({ id: 'model-none', message: expect.stringContaining('请在桌面端模型页下载') })
-      expect(model!.action).toBeUndefined()
+      const [engine] = deriveReadiness(input({ engine: missing })).blockers
+      expect(engine).toMatchObject({ id: 'engine' })
+      expect(engine!.message).toContain('还没有安装推理引擎')
+      expect(engine!.message).toContain('MossInfer')
+      expect(engine!.message).not.toContain('请在桌面端准备好引擎后再用网页生成')
+      expect(engine!.action).toBeUndefined()
+      // installing: live progress only, no link to a desktop-only settings page; ready clears the blocker.
+      const installing: EngineReadiness = {
+        state: 'missing',
+        path: null,
+        installing: { phase: 'downloading', percent: 41.6 } as EngineReadiness['installing'],
+      }
+      expect(deriveReadiness(input({ engine: installing })).blockers).toEqual([{ id: 'engine', message: '引擎正在安装 · 42%' }])
+      expect(deriveReadiness(input({ engine: ready })).blockers).toEqual([])
+    } finally {
+      if (previous === undefined) delete scope.clover
+      else scope.clover = previous
+    }
+  })
+
+  it('keeps web model actions usable instead of hiding them behind desktop-only wording', () => {
+    const scope = globalThis as unknown as { clover?: unknown }
+    const previous = scope.clover
+    scope.clover = { ...(typeof previous === 'object' && previous ? previous : {}), web: true }
+    try {
+      // no installed model at all: both runtimes point at 模型, where the catalog is readable in the browser.
+      const empty = catalog({ models: [] })
+      const [none] = deriveReadiness(input({ catalog: empty, bundle: resolveBundle(empty, undefined, null) })).blockers
+      expect(none).toEqual({ id: 'model-none', message: '还没有可用的模型', action: { label: '去下载', to: '/models' } })
+      // installed bundle moved: the message is the real cause and the web action opens 模型 instead of a desktop picker.
+      const own: ModelEntry = {
+        ...model('big-dit', false),
+        name: 'my_int8.safetensors',
+        provider: 'local',
+        localPath: 'E:\\Models\\my_int8.safetensors',
+        missingFile: 'drive',
+      }
+      const cat = catalog({ models: [model('sft-dit'), model('rl-dit'), own, model('te'), model('vae'), model('cfg')] })
+      const [moved] = deriveReadiness(input({ catalog: cat, bundle: resolveBundle(cat, 'big', null) })).blockers
+      expect(moved).toEqual({
+        id: 'model-file',
+        message: '找不到「my_int8」（E:\\Models\\my_int8.safetensors）。插上那块硬盘，或重新找到它。',
+        action: { label: '去模型库', to: '/models' },
+      })
+      // not downloaded yet: web keeps the download action too.
+      const [incomplete] = deriveReadiness(input({ bundle: resolveBundle(catalog(), 'big', null) })).blockers
+      expect(incomplete).toMatchObject({ id: 'model-incomplete', message: '「BIG」还没有下载完', action: { label: '去下载', to: '/models' } })
+      // A bundle no longer in the catalog with no installed fallback also links 模型; with a fallback the dropdown is enough.
+      const bare = catalog({ models: [] })
+      const [missing] = deriveReadiness(
+        input({ catalog: bare, bundle: { bundle: null, installed: false, unavailable: true } }),
+      ).blockers
+      expect(missing).toMatchObject({ id: 'model-missing', action: { to: '/models' } })
+      const [fallback] = deriveReadiness(input({ bundle: { bundle: null, installed: false, unavailable: true } })).blockers
+      expect(fallback).toMatchObject({ id: 'model-missing' })
+      expect(fallback!.action).toBeUndefined()
     } finally {
       if (previous === undefined) delete scope.clover
       else scope.clover = previous
