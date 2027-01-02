@@ -1,5 +1,5 @@
 import { Button, EmptyState, LoadingRow, Modal } from '../../components/ui'
-import { cloverUrl } from '../../lib/clover'
+import { CloverImage } from '../../components/common/CloverImage'
 import { EMPTY_FILTERS } from '../library/logic'
 import { useGallery } from '../library/useGallery'
 
@@ -39,7 +39,7 @@ function GalleryGrid({ onPick }: { onPick: (path: string) => void }): React.JSX.
               onClick={() => onPick(item.path)}
               className="block aspect-square w-full overflow-hidden rounded-md bg-well transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
-              <img src={cloverUrl(item.path)} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+              <CloverImage path={item.path} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
             </button>
           </li>
         ))}

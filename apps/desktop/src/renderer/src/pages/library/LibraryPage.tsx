@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { Ipc, Events } from '@shared/channels'
 import type { GalleryItem, JobRecord, ProjectSummary } from '@shared/types'
 import { call, onEvent } from '../../lib/api'
-import { cloverUrl } from '../../lib/clover'
+import { CloverImage } from '../../components/common/CloverImage'
 import { Notice } from '../../components/common/Notice'
 import { Button, EmptyState, IconButton, Input, LoadingRow, PageHeader, Select, cn } from '../../components/ui'
 import { usePictureActions } from '../../lib/usePictureActions'
@@ -344,8 +344,8 @@ export function LibraryPage(): React.JSX.Element {
                           )}
                           style={{ contentVisibility: 'auto', containIntrinsicSize: '160px' }}
                         >
-                          <img
-                            src={cloverUrl(item.path)}
+                          <CloverImage
+                            path={item.path}
                             alt=""
                             loading="lazy"
                             decoding="async"

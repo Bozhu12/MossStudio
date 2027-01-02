@@ -1,12 +1,16 @@
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { MangaSeries } from '@shared/manga/model'
 import { chapterPanels, markSubmitted, updatePanel } from '@shared/manga/queue'
 import { useDrawingQueue } from '@renderer/pages/manga/useDrawingQueue'
 import type { SeriesUpdate } from '@renderer/pages/manga/useSeries'
 import { useApp } from '@renderer/store'
 import { mangaSeriesFixture } from '../../mocks/backend/manga'
+import { catalogFixture, createMockBackend, SFT_BUNDLE_IDS } from '../../mocks/backend'
+
+const submit = vi.hoisted(() => ({ postEngineJob: vi.fn(), panelRequest: vi.fn() }))
+vi.mock('@renderer/pages/manga/submit', () => ({ panelRequest: submit.panelRequest, postEngineJob: submit.postEngineJob }))
 
 beforeAll(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -50,6 +54,32 @@ describe('useDrawingQueue', () => {
 
     act(() => useApp.setState({ ready: true }))
     expect(chapterPanels(host.series().chapters[0]!)[0]).toMatchObject({ state: 'queued', error: '找不到这次生成的记录' })
+  })
+
+  it('does not retry and marks the panel failed when the submit outcome is uncertain', async () => {
+    submit.panelRequest.mockReset()
+    submit.postEngineJob.mockReset()
+    const backend = createMockBackend('ready')
+    const uninstall = backend.install()
+    try {
+      useApp.setState({ jobs: [], ready: true, catalog: catalogFixture({ installed: SFT_BUNDLE_IDS }) })
+      submit.panelRequest.mockReturnValue({ ok: true, body: {}, notes: [] })
+      submit.postEngineJob.mockReset().mockRejectedValue(Object.assign(new Error('network lost'), { retryable: false }))
+      const queued = updatePanel(mangaSeriesFixture(), 'chapter-1', 'panel-1', (panel) => ({
+        ...panel,
+        state: 'queued',
+        attempts: 0,
+        retryAt: undefined,
+      }))
+      const host = mount(queued)
+      await vi.waitFor(() => expect(submit.postEngineJob).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => expect(chapterPanels(host.series().chapters[0]!)[0]).toMatchObject({ state: 'failed' }))
+      expect(chapterPanels(host.series().chapters[0]!)[0]!.error).toContain('network lost')
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      expect(submit.postEngineJob).toHaveBeenCalledTimes(1)
+    } finally {
+      uninstall()
+    }
   })
 
   it('leaves a panel sent after opening running until its job arrives', () => {
