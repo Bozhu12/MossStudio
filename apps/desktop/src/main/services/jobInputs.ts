@@ -1,9 +1,10 @@
-import { open, realpath, stat } from 'node:fs/promises'
+import { open, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { CLI_ENGINE_LABEL, cliSamplingAccepted } from '@shared/cliEngine'
 import { jobInputsSchema } from '@shared/schemas'
 import type { ControlAdapterEntry, EngineFeatures, JobParams } from '@shared/types'
 import { codedError } from '../lib/codedError'
+import { DENY_SOURCE_POLICY, isNetworkPath, resolveLocalPath, resolveLocalPathStatus, type SourcePolicy } from '../lib/localPath'
 import { isInside } from '../lib/paths'
 
 /**
@@ -24,6 +25,7 @@ export interface JobInputContext {
   features?: EngineFeatures | null
   /** Runs on an SSH host (pictures are uploaded there). */
   remote?: boolean
+  policy?: SourcePolicy
 }
 
 export function pickJobInputs(source: Record<string, unknown>): Record<string, unknown> {
@@ -35,7 +37,7 @@ export function pickJobInputs(source: Record<string, unknown>): Record<string, u
 }
 
 async function canonicalRoots(roots: string[]): Promise<string[]> {
-  const resolved = await Promise.all(roots.map((root) => realpath(root).catch(() => null)))
+  const resolved = await Promise.all(roots.map((root) => resolveLocalPath(root)))
   return resolved.filter((root): root is string => root !== null)
 }
 
@@ -53,16 +55,21 @@ async function readableByEngine(path: string): Promise<boolean> {
   }
 }
 
-async function checkImage(path: string, label: string, roots: string[]): Promise<string> {
+async function checkImage(path: string, label: string, roots: () => Promise<string[]>, policy: SourcePolicy): Promise<string> {
   const name = basename(path)
-  let real: string
-  try {
-    real = await realpath(path)
-    if (!(await stat(real)).isFile()) throw new Error('not a file')
-  } catch {
-    throw codedError('E_INPUT_PATH', `${label}「${name}」找不到了，请重新选择图片`)
+  const status = await resolveLocalPathStatus(path, policy)
+  if (status.status === 'unsafe') {
+    throw codedError('E_INPUT_PATH', `${label}「${name}」不能是网络位置或指向网络的链接，请重新选择图片`)
   }
-  if (!roots.some((root) => isInside(root, real))) {
+  const real = status.status === 'ok' ? status.path : null
+  let file = false
+  if (real)
+    file = await stat(real).then(
+      (info) => info.isFile(),
+      () => false,
+    )
+  if (!real || !file) throw codedError('E_INPUT_PATH', `${label}「${name}」找不到了，请重新选择图片`)
+  if (!(await roots()).some((root) => isInside(root, real))) {
     throw codedError('E_INPUT_PATH', `${label}「${name}」不在项目素材或作品库中，请先把它导入到画板`)
   }
   if (!(await readableByEngine(real))) {
@@ -113,51 +120,85 @@ export async function validateJobInputs(source: Record<string, unknown>, context
   const parsed = jobInputsSchema.safeParse(pickJobInputs(source))
   if (!parsed.success) throw codedError('E_INPUT', parsed.error.issues[0]?.message ?? '生成参数不正确')
   const inputs = parsed.data as JobInputs
+  // A picture path written as a network place is refused as bad input before any roots are read.
+  const picturePaths = [
+    inputs.initImage?.path,
+    inputs.mask?.path,
+    ...(inputs.references?.paths ?? []),
+    ...(inputs.visionReferences?.paths ?? []),
+    ...(inputs.control?.images ?? []).map((image) => image.path),
+  ]
+  if (picturePaths.some((path) => typeof path === 'string' && isNetworkPath(path))) throw codedError('E_INPUT', '图片路径不能是网络位置')
   // Control adapters are local files; an SSH host cannot read them, whatever its hello says (or failed to say).
   if (context.remote && inputs.control) {
     throw unsupported('在其他电脑上运行时暂不支持控制图，请移除控制图或改回这台电脑')
   }
   if (context.features) checkFeatures(inputs, context.features, Boolean(context.remote))
-  const roots = await canonicalRoots(context.imageRoots)
-  const out: JobInputs = { ...inputs }
-  if (inputs.initImage) out.initImage = { ...inputs.initImage, path: await checkImage(inputs.initImage.path, '起始图', roots) }
-  if (inputs.mask) out.mask = { path: await checkImage(inputs.mask.path, '遮罩', roots) }
+  const policy = context.policy ?? DENY_SOURCE_POLICY
+  const controlRef = inputs.control?.adapter ?? ''
+  // Web clients only receive adapter ids (no paths): resolve the id to its registered entry here.
+  const byId = inputs.control ? context.controlAdapters.find((entry) => entry.id === controlRef) : undefined
+  let adapterEntry: ControlAdapterEntry | undefined
+  let adapterPath: string | null = null
   if (inputs.control) {
-    let adapterPath: string | null = null
-    try {
-      adapterPath = await realpath(inputs.control.adapter)
-    } catch {
-      adapterPath = null
+    if (byId) {
+      const status = await resolveLocalPathStatus(byId.path, policy)
+      if (status.status === 'unsafe') {
+        throw codedError('E_INPUT_PATH', `控制适配器「${byId.name}」不能是网络位置或指向网络的链接，请重新选择`)
+      }
+      if (status.status === 'ok') {
+        adapterEntry = byId
+        adapterPath = status.path
+      }
+    } else {
+      // Legacy desktop payloads still name the registered file by path; only a registered file is accepted.
+      const status = await resolveLocalPathStatus(controlRef, policy)
+      if (status.status === 'unsafe') {
+        throw codedError('E_INPUT_PATH', `控制适配器「${basename(controlRef)}」不能是网络位置或指向网络的链接，请重新选择`)
+      }
+      if (status.status === 'ok') {
+        const registered = await Promise.all(
+          context.controlAdapters.map(async (entry) => ({
+            entry,
+            real: await resolveLocalPath(entry.path, policy),
+          })),
+        )
+        const matched = registered.find((item) => item.real !== null && item.real === status.path)
+        if (matched) {
+          adapterEntry = matched.entry
+          adapterPath = status.path
+        }
+      }
     }
-    const registered = await Promise.all(
-      context.controlAdapters.map(async (entry) => ({
-        entry,
-        real: await realpath(entry.path).catch(() => null),
-      })),
-    )
-    const adapter = registered.find((item) => item.real !== null && item.real === adapterPath)?.entry
-    if (!adapterPath || !adapter) {
-      throw codedError('E_INPUT_PATH', `控制适配器「${basename(inputs.control.adapter)}」没有登记或已被移动，请到模型页重新添加`)
+  }
+  let canonical: Promise<string[]> | null = null
+  const roots = (): Promise<string[]> => (canonical ??= canonicalRoots(context.imageRoots))
+  const out: JobInputs = { ...inputs }
+  if (inputs.initImage) out.initImage = { ...inputs.initImage, path: await checkImage(inputs.initImage.path, '起始图', roots, policy) }
+  if (inputs.mask) out.mask = { path: await checkImage(inputs.mask.path, '遮罩', roots, policy) }
+  if (inputs.control) {
+    if (!adapterPath || !adapterEntry) {
+      throw codedError('E_INPUT_PATH', `控制适配器「${byId?.name ?? basename(controlRef)}」没有登记或已被移动，请到模型页重新添加`)
     }
     for (const image of inputs.control.images) {
-      if (adapter.controlKinds.length && !adapter.controlKinds.includes(image.kind)) {
-        throw codedError('E_INPUT', `「${adapter.name}」不支持「${image.kind}」控制，可用：${adapter.controlKinds.join('、')}`)
+      if (adapterEntry.controlKinds.length && !adapterEntry.controlKinds.includes(image.kind)) {
+        throw codedError('E_INPUT', `「${adapterEntry.name}」不支持「${image.kind}」控制，可用：${adapterEntry.controlKinds.join('、')}`)
       }
     }
     const images = []
     for (const image of inputs.control.images)
-      images.push({ ...image, path: await checkImage(image.path, `控制图（${image.kind}）`, roots) })
+      images.push({ ...image, path: await checkImage(image.path, `控制图（${image.kind}）`, roots, policy) })
     out.control = { ...inputs.control, adapter: adapterPath, images }
   }
   if (inputs.references) {
     const paths = []
-    for (const [index, path] of inputs.references.paths.entries()) paths.push(await checkImage(path, `参考图 ${index + 1}`, roots))
+    for (const [index, path] of inputs.references.paths.entries()) paths.push(await checkImage(path, `参考图 ${index + 1}`, roots, policy))
     out.references = { ...inputs.references, paths }
   }
   if (inputs.visionReferences) {
     const paths = []
     for (const [index, path] of inputs.visionReferences.paths.entries())
-      paths.push(await checkImage(path, `人物参考图 ${index + 1}`, roots))
+      paths.push(await checkImage(path, `人物参考图 ${index + 1}`, roots, policy))
     out.visionReferences = { ...inputs.visionReferences, paths }
   }
   return Object.fromEntries(Object.entries(out).filter(([, value]) => value !== undefined)) as JobInputs

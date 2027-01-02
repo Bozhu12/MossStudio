@@ -1,10 +1,10 @@
 import { copyFile, mkdir, open, readFile, stat } from 'node:fs/promises'
-import { dirname, extname } from 'node:path'
+import { dirname, extname, resolve } from 'node:path'
 import type { LoraMetadata, LoraProfile } from '@shared/types'
 import { schemas } from '@shared/schemas'
 import { paths } from '../lib/paths'
 import { writeFileAtomic } from '../lib/atomicWrite'
-import { isNetworkPath, pathLinksToNetwork } from '../lib/localPath'
+import { isNetworkPath, modelPathKey, pathLinksToNetwork, resolveLocalPathStatus } from '../lib/localPath'
 
 const object = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
@@ -50,7 +50,10 @@ async function sidecar(file: string): Promise<string | undefined> {
 }
 export async function extractSafetensorsTriggers(filePath: string): Promise<LoraMetadata> {
   if (extname(filePath).toLowerCase() !== '.safetensors') throw new Error('请选择 safetensors 文件。')
-  const handle = await open(filePath, 'r')
+  const fileStatus = await resolveLocalPathStatus(filePath)
+  if (fileStatus.status !== 'ok') throw new Error('找不到这个 LoRA 文件。')
+  const realFile = fileStatus.path
+  const handle = await open(realFile, 'r')
   let metadata: Record<string, unknown>
   try {
     const prefix = Buffer.alloc(8)
@@ -68,10 +71,14 @@ export async function extractSafetensorsTriggers(filePath: string): Promise<Lora
     triggers = words(metadata[key])
     if (triggers.length) break
   }
-  const stem = filePath.slice(0, -extname(filePath).length)
+  const stem = realFile.slice(0, -extname(realFile).length)
   for (const suffix of ['.civitai.info', '.json', '.txt']) {
     if (triggers.length) break
-    const value = await sidecar(stem + suffix)
+    const candidate = stem + suffix
+    const status = await resolveLocalPathStatus(candidate)
+    // Each optional sidecar is validated on its own: no network path, no link to another file.
+    if (status.status !== 'ok' || modelPathKey(status.path) !== modelPathKey(resolve(candidate))) continue
+    const value = await sidecar(status.path)
     if (value === undefined) continue
     if (suffix === '.txt') {
       triggers = words(value)

@@ -29,6 +29,7 @@ import {
 } from './remoteInstances'
 import { posixQuote, sshExec } from './ssh'
 import { validateBinding } from './modelBundles'
+import { resolveSourcePolicy } from '../lib/localPath'
 
 export interface InstanceRecord {
   schemaVersion: 1
@@ -364,7 +365,7 @@ export async function updateModelBinding(id: string, binding: ModelBinding | nul
   if (!record) throw new Error('实例不存在')
   if (record.placement?.kind === 'ssh') throw new Error('组件绑定目前仅支持本地实例')
   if (binding) {
-    const bundle = await validateBinding(binding, settings)
+    const bundle = await validateBinding(binding, settings, resolveSourcePolicy(settings, false))
     record.models = [binding.dit, binding.textEncoder, binding.vae, bundle.support]
   } else record.models = []
   record.modelBinding = binding ?? undefined

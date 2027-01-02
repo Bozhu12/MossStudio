@@ -24,7 +24,7 @@ import {
   uninstallMcpClient,
 } from './mcp'
 import { listLoraProfiles, saveLoraProfile, cachedSafetensorsTriggers } from './services/loraProfiles'
-import { isNetworkPath, pathLinksToNetwork } from './lib/localPath'
+import { isNetworkPath, pathLinksToNetwork, resolveSourcePolicy } from './lib/localPath'
 import { agentHub, attachCapabilityApproval, capabilityApprovalQueue, stopAgentHub } from './agentHub'
 import { assertExternalAgentsOn, externalAgentsOn } from './externalAgents'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
@@ -501,7 +501,11 @@ export function registerIpc(): void {
     if (filePath && (isNetworkPath(filePath) || (await pathLinksToNetwork(filePath))))
       throw new Error('不能读取网络位置上的文件，请手动填写触发词')
     const resolved =
-      filePath && existsSync(filePath) ? filePath : loraId ? await resolveAdapterFile(getSettings(), loraId).catch(() => null) : null
+      filePath && existsSync(filePath)
+        ? filePath
+        : loraId
+          ? await resolveAdapterFile(getSettings(), loraId, resolveSourcePolicy(getSettings(), false)).catch(() => null)
+          : null
     if (!resolved || !existsSync(resolved)) {
       throw new Error('本机找不到该 LoRA 的权重文件，请手动填写触发词或确认权重路径')
     }
@@ -1106,7 +1110,7 @@ export function registerIpc(): void {
 
   handle(Ipc.modelsCatalog, null, async () => {
     await startupModelSources
-    return getCatalog(getSettings(), true)
+    return getCatalog(getSettings(), true, resolveSourcePolicy(getSettings(), false))
   })
   handle(Ipc.modelSourcesList, null, async () => {
     await startupModelSources
@@ -1144,13 +1148,13 @@ export function registerIpc(): void {
   handle(Ipc.modelsRemoteInventory, schemas.modelsRemoteInventory, async ({ hostId, modelsRoot }) => {
     const host = getTrainingHost(getSettings(), hostId)
     if (!host) throw new Error('主机不存在')
-    return scanRemoteModels(host, await getCatalog(getSettings(), true), modelsRoot)
+    return scanRemoteModels(host, await getCatalog(getSettings(), true, resolveSourcePolicy(getSettings(), false)), modelsRoot)
   })
 
   handle(Ipc.modelsRemoteDownload, schemas.modelsRemoteDownload, async ({ hostId, modelId }) => {
     const host = getTrainingHost(getSettings(), hostId)
     if (!host) throw new Error('主机不存在')
-    const catalog = await getCatalog(getSettings(), true)
+    const catalog = await getCatalog(getSettings(), true, resolveSourcePolicy(getSettings(), false))
     const model = catalog.models.find((entry) => entry.id === modelId) ?? catalog.adapters.find((entry) => entry.id === modelId)
     if (!model) throw new Error('模型不存在')
     const result = await prepareRemoteModel(host, model)
@@ -1161,7 +1165,7 @@ export function registerIpc(): void {
   handle(Ipc.modelsRemoteDelete, schemas.modelsRemoteDelete, async ({ hostId, ids }) => {
     const host = getTrainingHost(getSettings(), hostId)
     if (!host) throw new Error('主机不存在')
-    const result = await deleteRemoteModels(host, await getCatalog(getSettings(), true), ids)
+    const result = await deleteRemoteModels(host, await getCatalog(getSettings(), true, resolveSourcePolicy(getSettings(), false)), ids)
     emit(Events.hostsChanged, { id: hostId })
     return result
   })
@@ -1229,7 +1233,7 @@ export function registerIpc(): void {
   })
 
   handle(Ipc.modelsSaveCombination, schemas.modelsSaveCombination, async (input) => {
-    const catalog = await getCatalog(getSettings(), true)
+    const catalog = await getCatalog(getSettings(), true, resolveSourcePolicy(getSettings(), false))
     for (const [key, role] of [
       ['dit', 'dit'],
       ['textEncoder', 'text_encoder'],
@@ -1261,7 +1265,7 @@ export function registerIpc(): void {
   })
 
   handle(Ipc.modelsInstalled, null, async () => {
-    const catalog = await getCatalog(getSettings())
+    const catalog = await getCatalog(getSettings(), false, resolveSourcePolicy(getSettings(), false))
     return catalog.models.filter((model) => model.installed)
   })
 
