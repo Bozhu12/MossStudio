@@ -19,9 +19,12 @@ export function readEntryToken(win: EntryWindow = window): string {
     dirty = true
   }
   if (url.hash.startsWith('#token=')) {
-    const fromFragment = new URLSearchParams(url.hash.slice(1)).get('token') ?? ''
+    // A route may follow the token boundary: #token=x#/models keeps #/models; bare #token=x lands on #/studio.
+    const cut = url.hash.indexOf('#/', 1)
+    const params = new URLSearchParams(cut >= 0 ? url.hash.slice(1, cut) : url.hash.slice(1))
+    const fromFragment = params.get('token') ?? ''
     if (fromFragment) token = fromFragment
-    url.hash = '#/studio'
+    url.hash = cut >= 0 ? url.hash.slice(cut) : '#/studio'
     dirty = true
   }
   if (dirty) {

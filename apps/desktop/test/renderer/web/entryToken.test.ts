@@ -38,4 +38,23 @@ describe('web entry access code', () => {
     expect(window.location.href).not.toContain('frag456')
     expect(String(spy.mock.calls.at(-1)?.[2])).not.toContain('frag456')
   })
+
+  it('keeps the route after a fragment token boundary and falls back to #/studio for a bare token', () => {
+    visit('/#token=x#/models')
+    const spy = vi.spyOn(window.history, 'replaceState')
+    expect(readEntryToken(window)).toBe('x')
+    expect(window.location.hash).toBe('#/models')
+    expect(String(spy.mock.calls.at(-1)?.[2])).toMatch(/#\/models$/)
+    expect(window.location.href).not.toContain('x#/')
+
+    window.sessionStorage.clear()
+    visit('/#token=y#/studio')
+    expect(readEntryToken(window)).toBe('y')
+    expect(window.location.hash).toBe('#/studio')
+
+    window.sessionStorage.clear()
+    visit('/#token=z%23%2Fmodels')
+    expect(readEntryToken(window)).toBe('z#/models')
+    expect(window.location.hash).toBe('#/studio')
+  })
 })

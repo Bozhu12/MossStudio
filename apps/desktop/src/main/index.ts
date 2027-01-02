@@ -83,7 +83,7 @@ import { startGpuTelemetry } from './services/gpuTelemetry'
 
 function startJob(input: Record<string, unknown>) {
   // LoRA ids are resolved to files and image inputs validated, as for the HTTP path.
-  return startRequestedEngineJob(input)
+  return startRequestedEngineJob(input, { web: false })
 }
 
 const isDev = !app.isPackaged
