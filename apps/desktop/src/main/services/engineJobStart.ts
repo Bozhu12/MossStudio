@@ -3,6 +3,7 @@ import { isWorkerSamplingKey } from '@shared/remoteWorker'
 import { isSharedModelId } from '@shared/sharedModels'
 import type { JobRecord, JobSampling } from '@shared/types'
 import { codedError } from '../lib/codedError'
+import { resolveSourcePolicy } from '../lib/localPath'
 import { paths } from '../lib/paths'
 import { resolveCanvasAdapters } from './adapterResolution'
 import { listControlAdapters } from './controlAdapters'
@@ -43,10 +44,12 @@ function workerSampling(raw: Record<string, unknown>): Pick<JobSampling, 'sample
  * resolved to files, and image inputs are validated and canonicalized before
  * anything is queued.
  */
-export async function startRequestedEngineJob(raw: Record<string, unknown>): Promise<JobRecord> {
+export async function startRequestedEngineJob(raw: Record<string, unknown>, options: { web?: boolean } = {}): Promise<JobRecord> {
   // Clients below the feed's minimumVersion must update first (必须更新).
   assertGenerationAllowed()
   const settings = getSettings()
+  const web = options.web === true
+  const policy = resolveSourcePolicy(settings, web)
   const hostId = text(raw['hostId'])
   const binding = raw['modelBinding'] as { bundleId?: unknown } | undefined
   const bundleId = text(binding?.bundleId)
@@ -67,10 +70,29 @@ export async function startRequestedEngineJob(raw: Record<string, unknown>): Pro
         throw codedError('E_WORKER_UNSUPPORTED', '远端服务不支持所选采样器或调度器，请重新选择')
     }
     const adapters = await resolveRemoteWorkerAdapters(profile, raw['adapters'])
-    return startEngineJob({ ...raw, sampling, hostId: host.id, deviceUuid: undefined, adapters } as never)
+    const { remoteModelPath: _ignored, allowNetwork: _a, web: _w, authorizedRoots: _r, policy: _p, ...rest } = raw
+    return startEngineJob({ ...rest, sampling, hostId: host.id, deviceUuid: undefined, adapters, web } as never)
   }
-  const adapters = await resolveCanvasAdapters(settings, raw['adapters'], { hostId })
-  const base = Object.fromEntries(Object.entries(raw).filter(([key]) => !INPUT_KEYS.has(key)))
+  const bindingRecord = raw['modelBinding'] as Record<string, unknown> | undefined
+  const sharedModelIds = [
+    ...new Set(Object.values(bindingRecord ?? {}).filter((value): value is string => typeof value === 'string' && isSharedModelId(value))),
+  ]
+  for (const sharedId of sharedModelIds) {
+    if (!(await resolveSharedWeight(sharedId, policy))) {
+      throw codedError('E_INPUT_PATH', '所需模型位于网络位置或不可用，请改用本机模型目录后再生成')
+    }
+  }
+  const adapters = await resolveCanvasAdapters(settings, raw['adapters'], { hostId, policy })
+  const base = Object.fromEntries(
+    Object.entries(raw).filter(
+      ([key]) =>
+        !INPUT_KEYS.has(key) &&
+        !['remoteModelPath', 'allowNetwork', 'web', 'authorizedRoots', 'policy'].includes(key),
+    ),
+  )
+  base['web'] = web
+  const serverModelPath = host?.kind === 'ssh' ? host.modelPath?.trim() : undefined
+  if (hostId && serverModelPath) base['remoteModelPath'] = serverModelPath
   const wantsInputs = Object.keys(pickJobInputs(raw)).length > 0
   // A plain job asks the engine nothing; LoRAs and pictures are checked against what it can do.
   if (!wantsInputs && !adapters.length) return startEngineJob({ ...base, adapters } as never)
@@ -88,7 +110,9 @@ export async function startRequestedEngineJob(raw: Record<string, unknown>): Pro
   if (projectId && PROJECT_ID_PATTERN.test(projectId)) imageRoots.push(projectAssetsDir(projectId))
   const controlAdapters = (
     await Promise.all(
-      listControlAdapters().map(async (entry) => (!isSharedModelId(entry.id) || (await resolveSharedWeight(entry.id)) ? entry : null)),
+      listControlAdapters().map(async (entry) =>
+        !isSharedModelId(entry.id) || (await resolveSharedWeight(entry.id, policy)) ? entry : null,
+      ),
     )
   ).filter((entry) => entry !== null)
   const inputs = await validateJobInputs(raw, {
@@ -96,6 +120,7 @@ export async function startRequestedEngineJob(raw: Record<string, unknown>): Pro
     controlAdapters,
     features,
     remote: Boolean(hostId),
+    policy,
   })
   return startEngineJob({ ...base, ...inputs, adapters } as never)
 }

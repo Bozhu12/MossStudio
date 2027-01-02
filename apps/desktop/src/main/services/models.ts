@@ -13,13 +13,21 @@ import { combinationBundle, ENGINE_CHECKED } from '@shared/modelCombos'
 import { catalogCombinations } from './modelCombinations'
 import { Events } from '@shared/channels'
 import { emit } from '../lib/events'
-import { paths } from '../lib/paths'
+import { isInside, paths } from '../lib/paths'
 import { assertFreeSpace, freeSpace, nearestExisting } from '../lib/disk'
 import { codedError } from '../lib/codedError'
 import { httpStatusClass } from '@shared/feedback'
 import { recordPassiveFailure } from './feedback'
 import { writeFileAtomic } from '../lib/atomicWrite'
-import { missingPlace, modelPathKey } from '../lib/localPath'
+import {
+  DENY_SOURCE_POLICY,
+  missingPlace,
+  modelPathKey,
+  resolveLocalPath,
+  resolveLocalPathStatus,
+  resolveSourcePolicy,
+  type SourcePolicy,
+} from '../lib/localPath'
 import { getLastNetwork } from './network'
 import { app } from 'electron'
 import { catalogProblems, entriesForApp } from '@shared/modelCatalog'
@@ -33,6 +41,7 @@ import {
   registerScannedModels as registerImportedScan,
   removeImportedModel,
   verifyImportedModelFile,
+  type ImportedModelFile,
   type RegisterScanResult,
   type ScannedRegistration,
 } from './modelImports'
@@ -134,9 +143,25 @@ function localAdapterFile(settings: Settings): string {
   return join(paths.adapters(settings.modelsRoot, settings.modelDirectories), 'index.json')
 }
 
-async function readLocalAdapters(settings: Settings): Promise<LocalAdapterRecord[]> {
+async function containedPath(root: string, target: string, policy: SourcePolicy): Promise<string | null> {
+  const status = await resolveLocalPathStatus(target, policy)
+  if (status.status !== 'ok' || status.path === root || !isInside(root, status.path)) return null
+  return status.path
+}
+
+async function containedSize(root: string, target: string, policy: SourcePolicy): Promise<number> {
+  const real = await containedPath(root, target, policy)
+  return real === null ? -1 : fileSize(real)
+}
+
+async function readLocalAdapters(settings: Settings, policy: SourcePolicy = DENY_SOURCE_POLICY): Promise<LocalAdapterRecord[]> {
   try {
-    const raw = JSON.parse(await readFile(localAdapterFile(settings), 'utf8')) as LocalAdapterIndex
+    const index = localAdapterFile(settings)
+    const rootStatus = await resolveLocalPathStatus(paths.adapters(settings.modelsRoot, settings.modelDirectories), policy)
+    if (rootStatus.status !== 'ok') return []
+    const status = await resolveLocalPathStatus(index, policy)
+    if (status.status !== 'ok' || !isInside(rootStatus.path, status.path)) return []
+    const raw = JSON.parse(await readFile(status.path, 'utf8')) as LocalAdapterIndex
     return Array.isArray(raw.adapters) ? raw.adapters : []
   } catch {
     return []
@@ -179,7 +204,7 @@ export async function registerTrainedAdapter(
     createdAt: new Date().toISOString(),
     origin,
   }
-  const existing = (await readLocalAdapters(settings)).filter((item) => item.id !== id)
+  const existing = (await readLocalAdapters(settings, resolveSourcePolicy(settings, false))).filter((item) => item.id !== id)
   await writeFile(localAdapterFile(settings), JSON.stringify({ schema_version: 1, adapters: [...existing, record] }, null, 2), 'utf8')
   invalidateCatalog()
   return {
@@ -217,7 +242,7 @@ function localAdapterNotes(origin: LocalAdapterRecord['origin']): string {
 export async function linkAdapterFile(settings: Settings, input: { path: string; base?: string }): Promise<AdapterEntry> {
   const info = await stat(input.path)
   const id = `lora-${createHash('sha1').update(modelPathKey(input.path)).digest('hex').slice(0, 16)}`
-  const existing = await readLocalAdapters(settings)
+  const existing = await readLocalAdapters(settings, resolveSourcePolicy(settings, false))
   const previous = existing.find((item) => item.id === id)
   const record: LocalAdapterRecord = {
     id,
@@ -241,12 +266,12 @@ export async function linkAdapterFile(settings: Settings, input: { path: string;
   return localAdapterEntry(record, true)
 }
 
-function localAdapterEntry(record: LocalAdapterRecord, installed: boolean): AdapterEntry {
+function localAdapterEntry(record: LocalAdapterRecord, installed: boolean, canonical?: string): AdapterEntry {
   return {
     id: record.id,
     name: record.name,
     provider: 'local',
-    repo: record.file ?? record.path,
+    repo: canonical ?? record.file ?? record.path,
     revision: 'local',
     kind: record.kind,
     base: record.base,
@@ -265,30 +290,43 @@ function localAdapterEntry(record: LocalAdapterRecord, installed: boolean): Adap
  * no catalog refresh, no network — just the warm cache, the local index and the
  * packaged catalog, in that order.
  */
-export async function findAdapterName(settings: Settings, id: string): Promise<string> {
+export async function findAdapterName(settings: Settings, id: string, policy: SourcePolicy = DENY_SOURCE_POLICY): Promise<string> {
   const cached = catalogCache?.adapters.find((entry) => entry.id === id)
   if (cached?.name) return cached.name
-  const local = (await readLocalAdapters(settings).catch(() => [])).find((entry) => entry.id === id)
+  const local = (await readLocalAdapters(settings, policy).catch(() => [])).find((entry) => entry.id === id)
   if (local?.name) return local.name
   return (BUILTIN.adapters ?? []).find((entry) => entry.id === id)?.name ?? id
 }
 
 /** Resolve an installed adapter's weight file (LoRA safetensors) on disk; null when missing. */
-export async function resolveAdapterFile(settings: Settings, id: string): Promise<string | null> {
-  if (isSharedModelId(id)) return resolveSharedWeight(id)
-  const linked = (await readLocalAdapters(settings)).find((record) => record.id === id && record.origin === 'linked')
-  if (linked?.file) return (await fileSize(linked.file)) > 0 ? linked.file : null
-  const dir = join(paths.adapters(settings.modelsRoot, settings.modelDirectories), id)
+export async function resolveAdapterFile(settings: Settings, id: string, policy: SourcePolicy = DENY_SOURCE_POLICY): Promise<string | null> {
+  if (isSharedModelId(id)) return resolveSharedWeight(id, policy)
+  const linked = (await readLocalAdapters(settings, policy)).find((record) => record.id === id && record.origin === 'linked')
+  if (linked?.file) {
+    const real = await resolveLocalPath(linked.file, policy)
+    return real && (await fileSize(real)) > 0 ? real : null
+  }
+  const candidate = join(paths.adapters(settings.modelsRoot, settings.modelDirectories), id)
+  const dirStatus = await resolveLocalPathStatus(candidate, policy)
+  if (dirStatus.status !== 'ok') return null
+  const dir = dirStatus.path
   try {
-    const raw = JSON.parse(await readFile(join(dir, 'adapter.json'), 'utf8')) as { files?: string[] }
-    const file = (raw.files ?? []).find((item) => item.endsWith('.safetensors'))
-    if (file && (await fileSize(safePath(dir, file))) > 0) return safePath(dir, file)
+    const manifest = await containedPath(dir, join(dir, 'adapter.json'), policy)
+    if (manifest) {
+      const raw = JSON.parse(await readFile(manifest, 'utf8')) as { files?: string[] }
+      const file = (raw.files ?? []).find((item) => item.endsWith('.safetensors'))
+      if (file) {
+        const real = await containedPath(dir, safePath(dir, file), policy)
+        if (real && (await fileSize(real)) > 0) return real
+      }
+    }
   } catch {
     // no adapter.json (e.g. locally registered adapters) — fall through to directory scan
   }
   try {
     const file = (await readdir(dir)).find((name) => name.endsWith('.safetensors'))
-    return file ? join(dir, file) : null
+    if (!file) return null
+    return containedPath(dir, join(dir, file), policy)
   } catch {
     return null
   }
@@ -335,6 +373,25 @@ async function downloadedCatalog(): Promise<{ raw: RawCatalog; source: 'remote' 
 
 function importedModelsIndex(settings: Settings): string {
   return join(paths.modelImports(settings.modelsRoot), 'index.json')
+}
+
+type CheckedImportedModelFile = ImportedModelFile & {
+  resolvedMissing?: NonNullable<ModelEntry['missingFile']>
+}
+
+async function readImportedFor(settings: Settings, policy: SourcePolicy): Promise<CheckedImportedModelFile[]> {
+  const indexStatus = await resolveLocalPathStatus(importedModelsIndex(settings), policy)
+  if (indexStatus.status !== 'ok') return []
+  const records = await readImportedModels(indexStatus.path)
+  const checked = await Promise.all(
+    records.map(async (record): Promise<CheckedImportedModelFile | null> => {
+      const status = await resolveLocalPathStatus(record.path, policy)
+      if (status.status === 'unsafe') return null
+      if (status.status === 'ok') return { ...record, path: status.path }
+      return { ...record, resolvedMissing: await missingPlace(record.path) }
+    }),
+  )
+  return checked.filter((record): record is CheckedImportedModelFile => record !== null)
 }
 
 interface InstallRecord {
@@ -397,10 +454,16 @@ export function installMatchesRevision(record: Pick<InstallRecord, 'revision' | 
 async function findInstall(
   settings: Settings,
   model: Pick<ModelEntry, 'id' | 'repo' | 'revision' | 'role' | 'format' | 'subfolder'>,
+  policy: SourcePolicy = DENY_SOURCE_POLICY,
 ): Promise<InstallLocation | null> {
-  for (const dir of cacheLocations(settings, model.repo, model.role)) {
+  for (const candidate of cacheLocations(settings, model.repo, model.role)) {
+    const dirStatus = await resolveLocalPathStatus(candidate, policy)
+    if (dirStatus.status !== 'ok') continue
+    const dir = dirStatus.path
     try {
-      const record = JSON.parse(await readFile(markerAt(dir, model.id), 'utf8')) as InstallRecord
+      const marker = await containedPath(dir, markerAt(dir, model.id), policy)
+      if (!marker) continue
+      const record = JSON.parse(await readFile(marker, 'utf8')) as InstallRecord
       if (
         record.version !== 2 ||
         record.id !== model.id ||
@@ -409,8 +472,13 @@ async function findInstall(
         !/^[a-f0-9]{40,64}$/.test(record.sha)
       )
         continue
-      const root = join(dir, 'snapshots', record.sha)
-      if (!(await validateSnapshot(root, record.entries, model.format === 'comfyui' ? 'comfyui' : model.role, model.subfolder))) continue
+      const snapshotStatus = await resolveLocalPathStatus(join(dir, 'snapshots', record.sha), policy)
+      if (snapshotStatus.status !== 'ok' || !isInside(dir, snapshotStatus.path)) continue
+      const root = snapshotStatus.path
+      if (
+        !(await validateSnapshot(root, record.entries, model.format === 'comfyui' ? 'comfyui' : model.role, model.subfolder, policy))
+      )
+        continue
       if (model.role === 'full') {
         let valid = true
         for (const [role, folder] of [
@@ -419,7 +487,7 @@ async function findInstall(
           ['vae', 'vae'],
           ['support', ''],
         ]) {
-          if (!(await validateSnapshot(root, record.entries, role!, folder))) {
+          if (!(await validateSnapshot(root, record.entries, role!, folder, policy))) {
             valid = false
             break
           }
@@ -434,8 +502,12 @@ async function findInstall(
   return null
 }
 
-export async function getCatalog(settings: Settings, force = false): Promise<Catalog> {
-  const key = JSON.stringify([paths.models(settings.modelsRoot), settings.modelDirectories])
+export async function getCatalog(
+  settings: Settings,
+  force = false,
+  policy: SourcePolicy = resolveSourcePolicy(settings, false),
+): Promise<Catalog> {
+  const key = JSON.stringify([paths.models(settings.modelsRoot), settings.modelDirectories, policy.web, policy.authorizedRoots])
   if (catalogCache && catalogRoot === key && !force) return catalogCache
   let raw = BUILTIN
   let source: Catalog['source'] = 'builtin'
@@ -490,8 +562,8 @@ export async function getCatalog(settings: Settings, force = false): Promise<Cat
   if (runtimeConfig && !raw.models.some((model) => model.id === runtimeConfig.id)) {
     raw = { ...raw, models: [...raw.models, runtimeConfig] }
   }
-  const folders = await localDiffusersFolders(settings)
-  const imported = await readImportedModels(importedModelsIndex(settings))
+  const folders = await localDiffusersFolders(settings, policy)
+  const imported = await readImportedFor(settings, policy)
   // One stand-in per catalog part; of several an older version left, the last (as `importedRecord` picks).
   const standIns = new Map(imported.filter((item) => item.catalogId).map((item) => [item.catalogId!, item]))
   const models: ModelEntry[] = await Promise.all(
@@ -519,12 +591,12 @@ export async function getCatalog(settings: Settings, force = false): Promise<Cat
         installed: false,
         installedBytes: 0,
       }
-      const location = await findInstall(settings, entry)
+      const location = await findInstall(settings, entry, policy)
       const record = location?.record
       // The person's own copy of this single file (same name and size), used where it is.
       const own = record ? undefined : standIns.get(entry.id)
       if (own) {
-        const here = await ownFileHere(own)
+        const here = own.resolvedMissing ? false : await ownFileHere(own)
         entry.localPath = own.path
         entry.tags = [...entry.tags, 'local-file']
         entry.notes = `使用电脑上的文件 ${own.path}，不复制、不移动。`
@@ -534,14 +606,14 @@ export async function getCatalog(settings: Settings, force = false): Promise<Cat
           entry.installState = 'ready'
         } else {
           entry.installState = 'error'
-          entry.missingFile = await notHere(own.path)
+          entry.missingFile = own.resolvedMissing ?? (await notHere(own.path))
         }
         return entry
       }
       entry.installed = Boolean(record)
       entry.installedBytes = record?.entries.reduce((n, f) => n + f.size, 0) ?? 0
       // A registered diffusers folder of the same model counts as this component, used where it is.
-      const local = record ? null : await localFolderInstall(entry, folders)
+      const local = record ? null : await localFolderInstall(entry, folders, policy)
       if (local) {
         entry.installed = true
         entry.installedBytes = local.record.entries.reduce((n, f) => n + f.size, 0)
@@ -553,17 +625,41 @@ export async function getCatalog(settings: Settings, force = false): Promise<Cat
         return entry
       }
       const task = tasks.get(`model:${entry.id}`)
-      const locations = cacheLocations(settings, entry.repo, entry.role)
-      let partial = locations.some((dir) => existsSync(`${markerAt(dir, entry.id)}.pending`) || existsSync(markerAt(dir, entry.id)))
+      const locations = (
+        await Promise.all(
+          cacheLocations(settings, entry.repo, entry.role).map(async (candidate) => {
+            const status = await resolveLocalPathStatus(candidate, policy)
+            return status.status === 'ok' ? status.path : null
+          }),
+        )
+      ).filter((dir): dir is string => dir !== null)
+      let partial = false
+      for (const dir of locations) {
+        for (const name of [markerAt(dir, entry.id), `${markerAt(dir, entry.id)}.pending`]) {
+          if (await containedPath(dir, name, policy)) {
+            partial = true
+            break
+          }
+        }
+        if (partial) break
+      }
       for (const dir of locations) {
         try {
-          const sha = (await readFile(join(dir, 'refs', entry.revision), 'utf8')).trim()
+          const ref = await containedPath(dir, join(dir, 'refs', entry.revision), policy)
+          if (!ref) continue
+          const sha = (await readFile(ref, 'utf8')).trim()
           if (/^[a-f0-9]{40,64}$/.test(sha)) {
-            const snapshot = join(dir, 'snapshots', sha)
+            const snapshotStatus = await resolveLocalPathStatus(join(dir, 'snapshots', sha), policy)
+            if (snapshotStatus.status !== 'ok' || !isInside(dir, snapshotStatus.path)) continue
+            const snapshot = snapshotStatus.path
             partial ||= (
               await Promise.all(
                 (entry.files ?? []).map((pattern) =>
-                  fileSize(safePath(snapshot, pattern.includes('*') ? pattern.slice(0, pattern.indexOf('*')).replace(/\/$/, '') : pattern)),
+                  containedSize(
+                    snapshot,
+                    safePath(snapshot, pattern.includes('*') ? pattern.slice(0, pattern.indexOf('*')).replace(/\/$/, '') : pattern),
+                    policy,
+                  ),
                 ),
               )
             ).some((size) => size >= 0)
@@ -591,9 +687,9 @@ export async function getCatalog(settings: Settings, force = false): Promise<Cat
       installed = folder?.size === imported.size
       precision = folder?.dtype ?? 'local'
     } else {
-      installed = await ownFileHere(imported)
+      installed = imported.resolvedMissing ? false : await ownFileHere(imported)
     }
-    const missingFile = installed ? undefined : await notHere(imported.path)
+    const missingFile = installed ? undefined : (imported.resolvedMissing ?? (await notHere(imported.path)))
     models.push({
       id: imported.id,
       name: imported.name,
@@ -627,13 +723,44 @@ export async function getCatalog(settings: Settings, force = false): Promise<Cat
       installedBytes: installed ? imported.size : 0,
     })
   }
-  const external = sharedModels()
+  const shared = sharedModels()
+  const external = policy.web
+    ? (
+        await Promise.all(
+          shared.map(async (model) => {
+            const status = await resolveLocalPathStatus(model.localPath ?? model.repo)
+            return status.status === 'ok' ? model : null
+          }),
+        )
+      ).filter((model): model is ModelEntry => model !== null)
+    : shared
   models.push(...external)
   const adapters: AdapterEntry[] = await Promise.all(
     (raw.adapters ?? []).map(async (adapter) => {
-      const dir = join(paths.adapters(settings.modelsRoot, settings.modelDirectories), adapter.id)
-      const ready = await Promise.all(adapter.files.map((f) => fileSize(safePath(dir, f))))
-      const installed = existsSync(join(dir, 'adapter.json')) && ready.every((n) => n > 0)
+      const dirStatus = await resolveLocalPathStatus(join(paths.adapters(settings.modelsRoot, settings.modelDirectories), adapter.id), policy)
+      if (dirStatus.status !== 'ok') {
+        return {
+          id: adapter.id,
+          name: adapter.name,
+          provider: adapter.provider,
+          repo: adapter.repo,
+          revision: adapter.revision ?? 'main',
+          kind: adapter.kind,
+          base: adapter.base,
+          license: adapter.license,
+          files: adapter.files,
+          sizeBytes: adapter.size_bytes ?? 0,
+          requiresProfile: adapter.requires_profile,
+          tags: adapter.tags ?? [],
+          notes: adapter.notes,
+          installed: false,
+          installedBytes: 0,
+        }
+      }
+      const dir = dirStatus.path
+      const ready = await Promise.all(adapter.files.map((f) => containedSize(dir, safePath(dir, f), policy)))
+      const manifest = await containedPath(dir, join(dir, 'adapter.json'), policy)
+      const installed = manifest !== null && ready.every((n) => n > 0)
       return {
         id: adapter.id,
         name: adapter.name,
@@ -653,12 +780,20 @@ export async function getCatalog(settings: Settings, force = false): Promise<Cat
       }
     }),
   )
-  for (const local of await readLocalAdapters(settings)) {
+  for (const local of await readLocalAdapters(settings, policy)) {
     // A linked LoRA is there while its file is; a moved one stays listed so it can be removed.
-    adapters.push(localAdapterEntry(local, !local.file || (await fileSize(local.file)) > 0))
+    const fileStatus = local.file ? await resolveLocalPathStatus(local.file, policy) : null
+    const installed = !local.file || (fileStatus?.status === 'ok' && (await fileSize(fileStatus.path)) > 0)
+    adapters.push(localAdapterEntry(local, installed, fileStatus?.status === 'ok' ? fileStatus.path : undefined))
   }
-  adapters.push(...sharedAdapters())
-  catalogRoot = key
+  if (policy.web) {
+    for (const adapter of sharedAdapters()) {
+      const status = await resolveLocalPathStatus(adapter.repo, policy)
+      if (status.status === 'ok') adapters.push({ ...adapter, repo: status.path })
+    }
+  } else {
+    adapters.push(...sharedAdapters())
+  }
   // The catalog's models (folders, then the engine-certified single-file sets), then
   // the combinations saved in 自己组合.
   const bundles: ModelBundle[] = [
@@ -688,18 +823,24 @@ export async function getCatalog(settings: Settings, force = false): Promise<Cat
         custom: true,
       })),
   ]
-  catalogCache = {
-    updatedAt: raw.updated_at ?? new Date().toISOString(),
-    models,
-    adapters: await Promise.all(
-      adapters.map(async (adapter) =>
-        mergeLoraMeta(adapter, adapter.provider === 'local' ? ((await resolveAdapterFile(settings, adapter.id)) ?? undefined) : undefined),
+  const adaptersWithMeta = await Promise.all(
+    adapters.map(async (adapter) =>
+      mergeLoraMeta(
+        adapter,
+        adapter.provider === 'local' ? ((await resolveAdapterFile(settings, adapter.id, policy)) ?? undefined) : undefined,
       ),
     ),
+  )
+  const catalog: Catalog = {
+    updatedAt: raw.updated_at ?? new Date().toISOString(),
+    models,
+    adapters: adaptersWithMeta,
     bundles,
     source,
   }
-  return catalogCache
+  catalogRoot = key
+  catalogCache = catalog
+  return catalog
 }
 
 /** Why an own file is not used: changed where it is, or gone (its disk, or the file itself). */
@@ -732,6 +873,7 @@ function touch(task: DownloadTask, patch: Partial<DownloadTask>): void {
   Object.assign(task, patch, { updatedAt: new Date().toISOString() })
   invalidateCatalog()
   emit(Events.download, { ...task })
+  if (task.state === 'done') emit(Events.modelsChanged, { reason: 'download', id: task.id })
 }
 function endpoint(settings: Settings): string {
   return (settings.hfEndpoint ?? getLastNetwork()?.selected.hf ?? 'https://huggingface.co').replace(/\/$/, '')
@@ -749,11 +891,19 @@ async function resolveRepo(repo: string, revision: string, settings: Settings): 
 }
 
 /** Each file's size and what of it is on disk, for missingDownloadBytes. */
-async function fileStates(dir: string, files: ModelFile[]): Promise<Array<{ size: number; blobBytes: number; partBytes: number }>> {
+async function fileStates(
+  dir: string,
+  files: ModelFile[],
+  policy: SourcePolicy = DENY_SOURCE_POLICY,
+): Promise<Array<{ size: number; blobBytes: number; partBytes: number }>> {
   return Promise.all(
     files.map(async (file) => {
       const blob = join(dir, 'blobs', blobKey(file))
-      return { size: file.size, blobBytes: await fileSize(blob), partBytes: await fileSize(`${blob}.part`) }
+      return {
+        size: file.size,
+        blobBytes: await containedSize(dir, blob, policy),
+        partBytes: await containedSize(dir, `${blob}.part`, policy),
+      }
     }),
   )
 }
@@ -764,12 +914,21 @@ async function fileStates(dir: string, files: ModelFile[]): Promise<Array<{ size
  * less what is on disk, reused blobs included. A part that never started has
  * no file list yet, so its catalog size stands.
  */
-export async function modelMissingBytes(settings: Settings, entry: ModelEntry): Promise<number> {
+export async function modelMissingBytes(
+  settings: Settings,
+  entry: ModelEntry,
+  policy: SourcePolicy = DENY_SOURCE_POLICY,
+): Promise<number> {
   if (entry.installed) return 0
-  const dir = cacheDir(settings, entry.repo, entry.role)
+  const dirStatus = await resolveLocalPathStatus(cacheDir(settings, entry.repo, entry.role), policy)
+  if (dirStatus.status !== 'ok') return entry.sizeBytes
+  const dir = dirStatus.path
   try {
-    const pending = JSON.parse(await readFile(`${markerAt(dir, entry.id)}.pending`, 'utf8')) as Partial<InstallRecord>
-    if (Array.isArray(pending.entries) && pending.entries.length > 0) return missingDownloadBytes(await fileStates(dir, pending.entries))
+    const pendingFile = await containedPath(dir, `${markerAt(dir, entry.id)}.pending`, policy)
+    if (!pendingFile) return entry.sizeBytes
+    const pending = JSON.parse(await readFile(pendingFile, 'utf8')) as Partial<InstallRecord>
+    if (Array.isArray(pending.entries) && pending.entries.length > 0)
+      return missingDownloadBytes(await fileStates(dir, pending.entries, policy))
   } catch {
     // No earlier attempt, or an unreadable record: nothing on disk to count.
   }
@@ -843,7 +1002,7 @@ async function runModelDownload(task: DownloadTask, entry: ModelEntry, settings:
   const dir = cacheDir(settings, entry.repo, entry.role)
   const root = join(dir, 'snapshots', sha)
   const total = selected.reduce((n, file) => n + file.size, 0)
-  const oldLocation = await findInstall(settings, entry)
+  const oldLocation = await findInstall(settings, entry, resolveSourcePolicy(settings, false))
   const oldRecord = oldLocation?.dir === dir ? oldLocation.record : null
   let pendingOwned: string[] = []
   const pendingFile = `${marker(settings, entry.id, entry.repo, entry.role)}.pending`
@@ -959,7 +1118,15 @@ async function runModelDownload(task: DownloadTask, entry: ModelEntry, settings:
     done += file.size
     touch(task, { state: 'running', bytes: done, filesDone: index + 1 })
   }
-  if (!(await validateSnapshot(root, selected, entry.format === 'comfyui' ? 'comfyui' : entry.role, entry.subfolder)))
+  if (
+    !(await validateSnapshot(
+      root,
+      selected,
+      entry.format === 'comfyui' ? 'comfyui' : entry.role,
+      entry.subfolder,
+      resolveSourcePolicy(settings, false),
+    ))
+  )
     throw new Error('组件配置或权重分片不完整')
   if (entry.role === 'full') {
     for (const [role, folder] of [
@@ -968,7 +1135,8 @@ async function runModelDownload(task: DownloadTask, entry: ModelEntry, settings:
       ['vae', 'vae'],
       ['support', ''],
     ]) {
-      if (!(await validateSnapshot(root, selected, role!, folder))) throw new Error(`完整模型缺少 ${role}`)
+      if (!(await validateSnapshot(root, selected, role!, folder, resolveSourcePolicy(settings, false))))
+        throw new Error(`完整模型缺少 ${role}`)
     }
   }
   signal.throwIfAborted()
@@ -1146,7 +1314,7 @@ export async function installBundle(id: string, settings: Settings): Promise<Dow
   if (!bundle) throw new Error('模型组合不存在')
   const ids = [...Object.values(bundle.components), bundle.support]
   for (const componentId of ids) {
-    if (isSharedModelId(componentId) && !(await resolveSharedWeight(componentId))) {
+    if (isSharedModelId(componentId) && !(await resolveSharedWeight(componentId, resolveSourcePolicy(settings, false)))) {
       throw new Error('共享模型文件不可用，请刷新目录或重新选择')
     }
   }
@@ -1211,19 +1379,24 @@ export function pauseDownload(id: string): void {
 export async function componentSnapshot(
   id: string,
   settings: Settings,
+  policy: SourcePolicy = DENY_SOURCE_POLICY,
 ): Promise<{ model: ModelEntry; record: InstallRecord; root: string; local?: boolean }> {
-  const model = (await getCatalog(settings)).models.find((m) => m.id === id)
+  const model = (await getCatalog(settings, false, policy)).models.find((m) => m.id === id)
   if (!model) throw new Error(`组件不存在：${id}`)
-  const location = await findInstall(settings, model)
+  const location = await findInstall(settings, model, policy)
   if (!location) {
-    const local = await localFolderInstall(model, await localDiffusersFolders(settings))
+    const local = await localFolderInstall(model, await localDiffusersFolders(settings, policy), policy)
     if (local) return { model, record: local.record, root: local.root, local: true }
+    throw new Error(`组件未就绪：${model.name}。请在模型库补齐组件。`)
+  }
+  const snapshotStatus = await resolveLocalPathStatus(join(location.dir, 'snapshots', location.record.sha), policy)
+  if (snapshotStatus.status !== 'ok' || !isInside(location.dir, snapshotStatus.path)) {
     throw new Error(`组件未就绪：${model.name}。请在模型库补齐组件。`)
   }
   return {
     model,
     record: location.record,
-    root: join(location.dir, 'snapshots', location.record.sha),
+    root: snapshotStatus.path,
   }
 }
 
@@ -1237,12 +1410,12 @@ interface LocalFolder {
 }
 
 /** The registered diffusers folders that are still complete. */
-async function localDiffusersFolders(settings: Settings): Promise<LocalFolder[]> {
-  const imported = await readImportedModels(importedModelsIndex(settings)).catch(() => [])
+async function localDiffusersFolders(settings: Settings, policy: SourcePolicy = DENY_SOURCE_POLICY): Promise<LocalFolder[]> {
+  const imported = await readImportedFor(settings, policy)
   const folders: LocalFolder[] = []
   for (const item of imported) {
-    if (item.layout !== 'diffusers-folder') continue
-    const info = await inspectDiffusersFolder(item.path)
+    if (item.layout !== 'diffusers-folder' || item.resolvedMissing) continue
+    const info = await inspectDiffusersFolder(item.path, policy)
     if (info) folders.push({ path: item.path, info })
   }
   return folders
@@ -1262,6 +1435,7 @@ const MOSS_REPOS: Record<string, 'sft' | 'base'> = {
 export async function localFolderInstall(
   model: Pick<ModelEntry, 'id' | 'repo' | 'revision' | 'role' | 'format' | 'subfolder' | 'files' | 'provider'>,
   folders: LocalFolder[],
+  policy: SourcePolicy = DENY_SOURCE_POLICY,
 ): Promise<{ record: InstallRecord; root: string } | null> {
   const flavor = MOSS_REPOS[model.repo]
   if (model.provider !== 'hf' || model.format === 'comfyui' || !flavor || model.role === 'full') return null
@@ -1276,7 +1450,7 @@ export async function localFolderInstall(
     } catch {
       continue
     }
-    if (!(await validateSnapshot(folder.path, entries, model.role, model.subfolder))) continue
+    if (!(await validateSnapshot(folder.path, entries, model.role, model.subfolder, policy))) continue
     return {
       root: folder.path,
       record: {
@@ -1305,7 +1479,7 @@ export async function deleteModel(kind: 'model' | 'adapter', id: string, setting
       throw new Error('有任务正在运行，请结束任务后再删除模型文件')
     if (kind === 'adapter') {
       await rm(join(paths.adapters(settings.modelsRoot, settings.modelDirectories), id), { recursive: true, force: true })
-      const adapters = (await readLocalAdapters(settings)).filter((a) => a.id !== id)
+      const adapters = (await readLocalAdapters(settings, resolveSourcePolicy(settings, false))).filter((a) => a.id !== id)
       await writeFile(localAdapterFile(settings), JSON.stringify({ schema_version: 1, adapters }, null, 2))
       invalidateCatalog()
       return

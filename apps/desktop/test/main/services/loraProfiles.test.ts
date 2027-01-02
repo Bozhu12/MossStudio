@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, symlink, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { paths } from '@main/lib/paths'
@@ -63,6 +63,19 @@ it('uses sidecars in priority order when the header has no triggers', async () =
   await writeFile(file.replace('.safetensors', '.civitai.info'), JSON.stringify({ trainedWords: ['Civitai'] }))
   await writeFile(file.replace('.safetensors', '.json'), JSON.stringify({ triggers: ['json'] }))
   expect((await extractSafetensorsTriggers(file)).triggers).toEqual(['Civitai'])
+})
+
+it('ignores sidecar links that point at another file', async () => {
+  await mkdir(paths.root(), { recursive: true })
+  const file = join(paths.root(), 'linked.safetensors')
+  const header = Buffer.from('{}')
+  const length = Buffer.alloc(8)
+  length.writeBigUInt64LE(BigInt(header.length))
+  await writeFile(file, Buffer.concat([length, header]))
+  const secret = join(paths.root(), 'secret.json')
+  await writeFile(secret, JSON.stringify({ triggers: ['leaked'] }))
+  await symlink(secret, file.replace('.safetensors', '.json'))
+  expect((await extractSafetensorsTriggers(file)).triggers).toEqual([])
 })
 
 it('keeps the good rows when one row is bad, and backs the file up before the next save replaces it', async () => {

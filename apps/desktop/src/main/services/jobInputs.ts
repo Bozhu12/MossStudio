@@ -1,9 +1,10 @@
-import { open, realpath, stat } from 'node:fs/promises'
+import { open, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { CLI_ENGINE_LABEL, cliSamplingAccepted } from '@shared/cliEngine'
 import { jobInputsSchema } from '@shared/schemas'
 import type { ControlAdapterEntry, EngineFeatures, JobParams } from '@shared/types'
 import { codedError } from '../lib/codedError'
+import { DENY_SOURCE_POLICY, resolveLocalPath, resolveLocalPathStatus, type SourcePolicy } from '../lib/localPath'
 import { isInside } from '../lib/paths'
 
 /**
@@ -24,6 +25,7 @@ export interface JobInputContext {
   features?: EngineFeatures | null
   /** Runs on an SSH host (pictures are uploaded there). */
   remote?: boolean
+  policy?: SourcePolicy
 }
 
 export function pickJobInputs(source: Record<string, unknown>): Record<string, unknown> {
@@ -35,7 +37,7 @@ export function pickJobInputs(source: Record<string, unknown>): Record<string, u
 }
 
 async function canonicalRoots(roots: string[]): Promise<string[]> {
-  const resolved = await Promise.all(roots.map((root) => realpath(root).catch(() => null)))
+  const resolved = await Promise.all(roots.map((root) => resolveLocalPath(root)))
   return resolved.filter((root): root is string => root !== null)
 }
 
@@ -55,13 +57,18 @@ async function readableByEngine(path: string): Promise<boolean> {
 
 async function checkImage(path: string, label: string, roots: string[]): Promise<string> {
   const name = basename(path)
-  let real: string
-  try {
-    real = await realpath(path)
-    if (!(await stat(real)).isFile()) throw new Error('not a file')
-  } catch {
-    throw codedError('E_INPUT_PATH', `${label}「${name}」找不到了，请重新选择图片`)
+  const status = await resolveLocalPathStatus(path)
+  if (status.status === 'unsafe') {
+    throw codedError('E_INPUT_PATH', `${label}「${name}」不能是网络位置或指向网络的链接，请重新选择图片`)
   }
+  const real = status.status === 'ok' ? status.path : null
+  let file = false
+  if (real)
+    file = await stat(real).then(
+      (info) => info.isFile(),
+      () => false,
+    )
+  if (!real || !file) throw codedError('E_INPUT_PATH', `${label}「${name}」找不到了，请重新选择图片`)
   if (!roots.some((root) => isInside(root, real))) {
     throw codedError('E_INPUT_PATH', `${label}「${name}」不在项目素材或作品库中，请先把它导入到画板`)
   }
@@ -118,21 +125,21 @@ export async function validateJobInputs(source: Record<string, unknown>, context
     throw unsupported('在其他电脑上运行时暂不支持控制图，请移除控制图或改回这台电脑')
   }
   if (context.features) checkFeatures(inputs, context.features, Boolean(context.remote))
+  const policy = context.policy ?? DENY_SOURCE_POLICY
+  const adapterStatus = inputs.control ? await resolveLocalPathStatus(inputs.control.adapter, policy) : null
+  if (adapterStatus?.status === 'unsafe') {
+    throw codedError('E_INPUT_PATH', `控制适配器「${basename(inputs.control!.adapter)}」不能是网络位置或指向网络的链接，请重新选择`)
+  }
   const roots = await canonicalRoots(context.imageRoots)
   const out: JobInputs = { ...inputs }
   if (inputs.initImage) out.initImage = { ...inputs.initImage, path: await checkImage(inputs.initImage.path, '起始图', roots) }
   if (inputs.mask) out.mask = { path: await checkImage(inputs.mask.path, '遮罩', roots) }
   if (inputs.control) {
-    let adapterPath: string | null = null
-    try {
-      adapterPath = await realpath(inputs.control.adapter)
-    } catch {
-      adapterPath = null
-    }
+    const adapterPath = adapterStatus?.status === 'ok' ? adapterStatus.path : null
     const registered = await Promise.all(
       context.controlAdapters.map(async (entry) => ({
         entry,
-        real: await realpath(entry.path).catch(() => null),
+        real: await resolveLocalPath(entry.path, policy),
       })),
     )
     const adapter = registered.find((item) => item.real !== null && item.real === adapterPath)?.entry

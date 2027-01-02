@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Settings } from '@shared/types'
@@ -651,6 +651,17 @@ describe('adapters', () => {
     expect(await models.findAdapterName(settings, 'mine')).toBe('Mine')
     await models.getCatalog(settings)
     expect(await models.findAdapterName(settings, 'lora-a')).toBe('Lora A')
+  })
+
+  it('resolveAdapterFile refuses an adapter folder linked to a network place before reading it', async () => {
+    mkdirSync(adaptersRoot(), { recursive: true })
+    const link = join(adaptersRoot(), 'nas-adapter')
+    symlinkSync(['', '', 'attacker', 'share'].join('/'), link, 'dir')
+    try {
+      expect(await models.resolveAdapterFile(settings, 'nas-adapter')).toBeNull()
+    } finally {
+      unlinkSync(link)
+    }
   })
 
   it('resolveAdapterFile follows adapter.json, then scans, and returns null when absent', async () => {

@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
+import { DENY_SOURCE_POLICY, resolveLocalPathStatus, type SourcePolicy } from '../lib/localPath'
+import { isInside } from '../lib/paths'
 
 export type ImportedModelRole = 'full' | 'dit' | 'text_encoder' | 'vae' | 'support'
 
@@ -170,11 +172,18 @@ async function listFolder(root: string): Promise<Array<{ path: string; size: num
  * text_encoder/ and vae/ each with config.json and safetensors weights.
  * Null for anything else.
  */
-export async function inspectDiffusersFolder(directory: string): Promise<DiffusersFolderInfo | null> {
+export async function inspectDiffusersFolder(
+  directory: string,
+  policy: SourcePolicy = DENY_SOURCE_POLICY,
+): Promise<DiffusersFolderInfo | null> {
+  let root: string
   let files: Array<{ path: string; size: number; mtimeMs: number }>
   try {
-    if (!(await stat(directory)).isDirectory()) return null
-    files = await listFolder(directory)
+    const status = await resolveLocalPathStatus(directory, policy)
+    if (status.status !== 'ok') return null
+    root = status.path
+    if (!(await stat(root)).isDirectory()) return null
+    files = await listFolder(root)
   } catch {
     return null
   }
@@ -186,26 +195,34 @@ export async function inspectDiffusersFolder(directory: string): Promise<Diffuse
   }
   let flavor: DiffusersFolderInfo['flavor'] = null
   try {
-    const title = /^#\s+(.+)$/m.exec(await readFile(join(directory, 'README.md'), 'utf8'))?.[1] ?? ''
-    if (/MOSS-Image-SFT/i.test(title)) flavor = 'sft'
-    else if (/MOSS-Image-Base/i.test(title)) flavor = 'base'
+    const readme = await resolveLocalPathStatus(join(root, 'README.md'), policy)
+    if (readme.status === 'ok' && readme.path !== root && isInside(root, readme.path)) {
+      const title = /^#\s+(.+)$/m.exec(await readFile(readme.path, 'utf8'))?.[1] ?? ''
+      if (/MOSS-Image-SFT/i.test(title)) flavor = 'sft'
+      else if (/MOSS-Image-Base/i.test(title)) flavor = 'base'
+    }
   } catch {
     /* no README */
   }
   if (!flavor) {
-    const name = basename(directory).toLowerCase()
+    const name = basename(root).toLowerCase()
     if (/(^|[^a-z])sft([^a-z]|$)/.test(name)) flavor = 'sft'
     else if (/(^|[^a-z])base([^a-z]|$)/.test(name)) flavor = 'base'
   }
   const shard = files
     .filter((file) => file.path.startsWith('transformer/') && file.path.endsWith('.safetensors'))
     .sort((a, b) => a.path.localeCompare(b.path))[0]
+  const shardFile = shard
+    ? await resolveLocalPathStatus(join(root, shard.path), policy).then((status) =>
+        status.status === 'ok' && status.path !== root && isInside(root, status.path) ? status.path : null,
+      )
+    : null
   const index = files.find((file) => file.path === 'model_index.json')!
   return {
     size: files.reduce((sum, file) => sum + file.size, 0),
     mtimeMs: index.mtimeMs,
     flavor,
-    dtype: shard ? await safetensorsDtype(join(directory, shard.path)) : null,
+    dtype: shardFile ? await safetensorsDtype(shardFile) : null,
     files: files.map(({ path, size }) => ({ path, size })),
   }
 }

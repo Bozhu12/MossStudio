@@ -8,7 +8,8 @@ import type { JobLogLine, JobParams, JobRecord, JobStage, ModelBinding, ModelBun
 import { cliUnsupported } from '../lib/cliProtocol'
 import { codedError, errorCode } from '../lib/codedError'
 import { emit } from '../lib/events'
-import { paths } from '../lib/paths'
+import { isInside, paths } from '../lib/paths'
+import { resolveLocalPathStatus, resolveSourcePolicy } from '../lib/localPath'
 import { prepareModelSource } from './modelBundles'
 import { resolveLegacyModelPath } from './modelReadiness'
 import { cancelMossInferJob, releaseStaleMossInferRuntimes, restartMossInfer, runMossInferJob } from './mossInfer'
@@ -545,6 +546,8 @@ export interface StartEngineJobInput extends Pick<
   deviceId?: string
   hostId?: string
   remoteModelPath?: string
+  /** Set by main's request entry, never by a request body: web jobs use the web source policy. */
+  web?: boolean
 }
 
 interface QueuedEngineJob {
@@ -923,10 +926,11 @@ async function scheduleEngineJob(input: StartEngineJobInput): Promise<JobRecord>
     pendingAutoUuid = undefined
   }
   const settings = getSettings()
+  const policy = resolveSourcePolicy(settings, input.web === true)
   try {
     let model: { bundle: ModelBundle; files: boolean } | undefined
     if (!input.hostId && input.modelBinding) {
-      const catalog = await getCatalog(settings)
+      const catalog = await getCatalog(settings, false, policy)
       const bundle = catalog.bundles.find((item) => item.id === input.modelBinding!.bundleId)
       if (bundle) model = { bundle, files: isFileBundle(bundle, catalog.models) }
     }
@@ -1004,6 +1008,7 @@ async function scheduleEngineJob(input: StartEngineJobInput): Promise<JobRecord>
 async function startEngineJobNow(input: StartEngineJobInput, queuedJob?: JobRecord): Promise<JobRecord> {
   await loadJobs()
   const settings = getSettings()
+  const policy = resolveSourcePolicy(settings, input.web === true)
   if (!input.prompt.trim()) throw new Error('提示词不能为空')
 
   let modelPath: string | undefined
@@ -1016,7 +1021,7 @@ async function startEngineJobNow(input: StartEngineJobInput, queuedJob?: JobReco
   if (input.modelBinding && !workerHost) {
     // A combination saved before 自己组合 stopped offering fp16 main models would fail at load
     // with the engine's weight error; say what is wrong with it before anything starts.
-    const catalog = await getCatalog(settings)
+    const catalog = await getCatalog(settings, false, policy)
     const problem = bundleWeightProblem({ components: input.modelBinding }, catalog.models)
     if (problem) {
       const name = catalog.bundles.find((item) => item.id === input.modelBinding!.bundleId)?.name ?? input.modelName
@@ -1025,7 +1030,7 @@ async function startEngineJobNow(input: StartEngineJobInput, queuedJob?: JobReco
   }
   if (input.hostId && input.modelBinding && !workerHost) {
     // Another computer runs the model folder at its remote path; single files load only here.
-    const catalog = await getCatalog(settings)
+    const catalog = await getCatalog(settings, false, policy)
     const bundle = catalog.bundles.find((item) => item.id === input.modelBinding!.bundleId)
     if (bundle && !isRemoteWorkerBundleId(bundle.id) && isLocalOnlyBundle(bundle, catalog.models)) {
       throw codedError('E_MODEL', `「${bundle.name}」只能在这台电脑上运行，在其他电脑上请用官方模型`)
@@ -1034,7 +1039,7 @@ async function startEngineJobNow(input: StartEngineJobInput, queuedJob?: JobReco
   if (!input.hostId) {
     if (input.modelBinding && cliEngine) {
       // A CLI engine reads a bf16 bundle folder: say so before anything is materialized or started.
-      const catalog = await getCatalog(settings)
+      const catalog = await getCatalog(settings, false, policy)
       const bundle = catalog.bundles.find((item) => item.id === input.modelBinding!.bundleId)
       const problem = cliBundleProblem(
         cliEngine.kind,
@@ -1044,12 +1049,18 @@ async function startEngineJobNow(input: StartEngineJobInput, queuedJob?: JobReco
       if (problem) throw codedError('E_MODEL', problem)
     }
     if (input.modelBinding) {
-      const source = await prepareModelSource(input.modelBinding, settings)
+      const source = await prepareModelSource(input.modelBinding, settings, policy)
       modelPath = source.model
       modelBundle = source.bundle
-      const manifest = source.directFolder
-        ? { bundleId: source.bundle.id, model: modelPath }
-        : (JSON.parse(await readFile(join(modelPath, 'clover_model.json'), 'utf8')) as Record<string, unknown>)
+      let manifest: Record<string, unknown>
+      if (source.directFolder) manifest = { bundleId: source.bundle.id, model: modelPath }
+      else {
+        const manifestStatus = await resolveLocalPathStatus(join(modelPath, 'clover_model.json'), policy)
+        if (manifestStatus.status !== 'ok' || !isInside(modelPath, manifestStatus.path)) {
+          throw new Error('模型组合缓存不完整，请重新生成或修复模型')
+        }
+        manifest = JSON.parse(await readFile(manifestStatus.path, 'utf8')) as Record<string, unknown>
+      }
       const files = Object.fromEntries(
         Object.entries({ ditFile: source.ditFile, textEncoderFile: source.textEncoderFile, vaeFile: source.vaeFile }).filter(
           ([, path]) => path,
@@ -1062,7 +1073,9 @@ async function startEngineJobNow(input: StartEngineJobInput, queuedJob?: JobReco
         vaeFile: source.vaeFile,
       }
     } else {
-      modelPath = (await resolveLegacyModelPath(join(paths.hub(settings.modelsRoot), 'models--OpenMOSS-Team--MOSS-Image-SFT'))) ?? undefined
+      modelPath =
+        (await resolveLegacyModelPath(join(paths.hub(settings.modelsRoot), 'models--OpenMOSS-Team--MOSS-Image-SFT'), policy)) ??
+        undefined
     }
     // Single files replace the folder's weights; the engine still reads its configs and tokenizer.
     if (!modelPath) {
@@ -1106,7 +1119,8 @@ async function startEngineJobNow(input: StartEngineJobInput, queuedJob?: JobReco
       ? input.modelBinding.bundleId.slice('remote-worker:'.length)
       : undefined
     if (workerId && !isWorkerDaemonHost(host)) throw codedError('E_WORKER_CONFIG', '所选主机不是远端服务')
-    if (!workerHost && !input.remoteModelPath?.trim()) throw new Error('远端模型路径未配置')
+    const remoteModelPath = host.modelPath?.trim() || input.remoteModelPath?.trim()
+    if (!workerHost && !remoteModelPath) throw new Error('远端模型路径未配置')
     const outputRoot = workerHost ? '' : await remoteAbsolute(host, host.outputRoot ?? '~/.mossstudio/outputs')
     const remoteOutput = `${outputRoot.replace(/\/$/, '')}/${Date.now().toString(36)}-${randomUUID().slice(0, 6)}.png`
     const localOutput = join(paths.outputs(), `${channelSafe(host.id)}-${Date.now().toString(36)}.png`)
@@ -1212,7 +1226,7 @@ async function startEngineJobNow(input: StartEngineJobInput, queuedJob?: JobReco
       host,
       {
         engineRoot: host.engineRoot,
-        model: input.remoteModelPath!,
+        model: remoteModelPath!,
         output: remoteOutput,
         localOutput,
         params,
