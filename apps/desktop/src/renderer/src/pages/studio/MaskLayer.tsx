@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ProjectCanvas } from '@shared/types'
 import { cn } from '../../components/ui'
-import { cloverPictureUrl } from '../../lib/clover'
+import { cloverUrl } from '../../lib/clover'
 import { pointInCanvas } from './boardLayout'
 import {
   createMask,
@@ -56,10 +56,10 @@ function resolveColor(element: HTMLElement): [number, number, number] {
  * it fails to load and the mask starts empty.
  */
 async function loadMask(path: string): Promise<MaskRaster | null> {
+  const image = new Image()
+  image.crossOrigin = 'anonymous'
+  image.src = cloverUrl(path)
   try {
-    const image = new Image()
-    image.crossOrigin = 'anonymous'
-    image.src = await cloverPictureUrl(path)
     await image.decode()
     const width = image.naturalWidth
     const height = image.naturalHeight
@@ -82,13 +82,12 @@ export function usePictureSize(path: string | undefined, known: Size | null): Si
   useEffect(() => {
     if (!path || known) return
     let alive = true
-    void cloverPictureUrl(path)
-      .then(async (src) => {
-        if (!alive) return
-        const image = new Image()
-        image.crossOrigin = 'anonymous'
-        image.src = src
-        await image.decode()
+    const image = new Image()
+    image.crossOrigin = 'anonymous'
+    image.src = cloverUrl(path)
+    image
+      .decode()
+      .then(() => {
         if (alive && image.naturalWidth && image.naturalHeight)
           setRead({ path, size: { width: image.naturalWidth, height: image.naturalHeight } })
       })
@@ -120,8 +119,6 @@ export function MaskLayer({
   brush,
   command,
   onSave,
-  sessionKey,
-  sessionRef,
 }: {
   canvas: Pick<ProjectCanvas, 'id' | 'width' | 'height' | 'inputs'>
   /** The start picture's pixel size: the size the mask is saved at. */
@@ -131,10 +128,8 @@ export function MaskLayer({
   interactive: boolean
   brush: MaskBrush
   command?: MaskCommand
-  /** A PNG to store as the mask, or null when nothing is painted; `session` is the project session bound before encoding. */
-  onSave: (png: Uint8Array | null, session?: number) => void
-  sessionKey?: number
-  sessionRef?: { readonly current: number }
+  /** A PNG to store as the mask, or null when nothing is painted. */
+  onSave: (png: Uint8Array | null) => void
 }): React.JSX.Element {
   const element = useRef<HTMLCanvasElement>(null)
   /** What is painted, in canvas pixels (what the strokes draw into). */
@@ -180,16 +175,15 @@ export function MaskLayer({
     dirty.current = false
     const mask = toPicture()
     saved.current = mask
-    const session = sessionRef?.current
     if (isEmptyMask(mask)) {
-      if (!sessionRef || sessionRef.current === session) onSaveRef.current(null, session)
+      onSaveRef.current(null)
       return
     }
     const sentIn = generation.current
     void encodeMaskPng(mask).then((png) => {
-      if (generation.current === sentIn && (!sessionRef || sessionRef.current === session)) onSaveRef.current(png, session)
+      if (generation.current === sentIn) onSaveRef.current(png)
     })
-  }, [toPicture, sessionRef])
+  }, [toPicture])
 
   const changed = useCallback(() => {
     dirty.current = true
@@ -245,9 +239,6 @@ export function MaskLayer({
     if (!interactive) flush()
   }, [interactive, flush])
   useEffect(() => () => flush(), [flush])
-  useEffect(() => {
-    generation.current += 1
-  }, [sessionKey])
 
   // Toolbar commands.
   const lastCommand = useRef(command?.n)

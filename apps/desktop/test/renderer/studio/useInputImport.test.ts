@@ -27,13 +27,9 @@ function mount(start: ProjectCanvas[], picked: string[]) {
   uninstall = backend.install()
   const board = { current: start }
   const notify = vi.fn()
-  const sessionRef = { current: 1 }
-  const copyingRef = { current: false }
   const project = {
     projectId: 'proj',
     sessionKey: 1,
-    sessionRef,
-    copyingRef,
     saveNow: async () => null,
     canvasesRef: board,
     setCanvases: (next: ProjectCanvas[] | ((previous: ProjectCanvas[]) => ProjectCanvas[])) => {
@@ -41,20 +37,19 @@ function mount(start: ProjectCanvas[], picked: string[]) {
     },
   }
   let api: ReturnType<typeof useInputImport> | null = null
-  function Probe(): null {
-    api = useInputImport({ project, notify })
+  function Probe({ session }: { session: number }): null {
+    api = useInputImport({ project: { ...project, sessionKey: session }, notify })
     return null
   }
   root = createRoot(document.createElement('div'))
-  act(() => root!.render(createElement(Probe)))
+  act(() => root!.render(createElement(Probe, { session: 1 })))
   let session = 1
   /** Another project opened: the page renders the hook with a new session. */
   const switchProject = (): void => {
     session += 1
-    sessionRef.current = session
-    act(() => root!.render(createElement(Probe)))
+    act(() => root!.render(createElement(Probe, { session })))
   }
-  return { api: () => api!, board, backend, notify, switchProject, copyingRef }
+  return { api: () => api!, board, backend, notify, switchProject }
 }
 
 describe('studio/useInputImport', () => {
@@ -102,16 +97,6 @@ describe('studio/useInputImport', () => {
     await again.release()
     expect(await slot).toBeNull()
     expect(backend.callsTo(Ipc.studioImportImage)).toHaveLength(0)
-  })
-
-  it('does not import while a project copy is being saved', async () => {
-    const { api, board, backend, copyingRef } = mount([canvas()], ['/home/me/photo-1024x768.png'])
-    copyingRef.current = true
-    expect(await api().importPaths(['/home/me/photo-1024x768.png'])).toEqual([])
-    expect(await api().addFromFile('c1', 'init')).toBeNull()
-    expect(backend.callsTo(Ipc.studioImportImage)).toHaveLength(0)
-    expect(backend.callsTo(Ipc.pickImages)).toHaveLength(0)
-    expect(board.current).toEqual([canvas()])
   })
 
   it('says a single-picture slot takes only the first of several files', async () => {

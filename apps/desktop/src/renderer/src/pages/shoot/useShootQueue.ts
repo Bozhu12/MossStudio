@@ -154,6 +154,7 @@ export function createShootQueueRunner(deps: ShootQueueDeps = {}): ShootQueueRun
     try {
       const engineFeatures = await features()
       if (stopped) return
+      let backend: BackendInfo | null | undefined
       let batch = store().batches.find((item) => item.id === batchId)
       while (!stopped && batch && batch.state === 'active') {
         const pending = nextToSubmit(batch, concurrency(), Date.now())
@@ -183,8 +184,8 @@ export function createShootQueueRunner(deps: ShootQueueDeps = {}): ShootQueueRun
           for (const note of request.notes) notes.add(note)
 
           try {
-            const info = await electronStudioClient.backendInfo().catch(() => null)
-            const job = await postJob(info, request.body)
+            if (backend === undefined) backend = await electronStudioClient.backendInfo().catch(() => null)
+            const job = await postJob(backend, request.body)
             const current = store()
               .batches.find((item) => item.id === batchId)
               ?.tasks.find((task) => task.id === live.id)
@@ -196,11 +197,9 @@ export function createShootQueueRunner(deps: ShootQueueDeps = {}): ShootQueueRun
             const seen = useApp.getState().jobs.find((item) => item.id === job.id) ?? job
             applyBatchTasks(batchId, (value) => updateTask(value, live.id, (task) => applyJob(markSubmitted(task, job.id), seen)))
           } catch (error) {
+            backend = undefined
             const message = messageOf(error)
-            const retryable = Boolean(error && typeof error === 'object' && 'retryable' in error && error.retryable)
-            applyBatchTasks(batchId, (currentBatch) =>
-              updateTask(currentBatch, live.id, (task) => markSubmitFailed(task, message, retryable)),
-            )
+            applyBatchTasks(batchId, (currentBatch) => updateTask(currentBatch, live.id, (task) => markSubmitFailed(task, message)))
             failureNotice = message
           }
         }

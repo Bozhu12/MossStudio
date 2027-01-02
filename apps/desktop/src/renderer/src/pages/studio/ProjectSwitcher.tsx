@@ -95,11 +95,6 @@ export function ProjectSwitcher({ project }: { project: StudioProject }): React.
       >
         {STATUS_TEXT[project.saveStatus]}
       </span>
-      {project.saveError ? (
-        <Button size="xs" tone="ghost" data-save-copy onClick={() => void project.saveAsCopy()} title={project.saveError}>
-          另存为副本
-        </Button>
-      ) : null}
 
       <Modal
         open={renaming}

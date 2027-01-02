@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Ipc } from '@shared/channels'
+import type { BackendInfo } from '@shared/backend'
 import type { MangaSeries } from '@shared/manga/model'
 import { applyJob, markSubmitFailed, markSubmitted, nextRetryAt, nextToSubmit, reconcile, updatePanel } from '@shared/manga/queue'
 import type { EngineFeatures } from '@shared/types'
@@ -30,6 +31,7 @@ export function useDrawingQueue(options: {
   const sending = useRef(false)
   // Bumped when a round ends, so panels queued meanwhile are sent without waiting for another edit.
   const [round, setRound] = useState(0)
+  const backend = useRef<BackendInfo | null>(null)
   const latest = useRef(options)
   latest.current = options
 
@@ -63,6 +65,7 @@ export function useDrawingQueue(options: {
     void (async () => {
       try {
         const features = await call<EngineFeatures | null>(Ipc.engineFeatures, {}).catch(() => null)
+        if (!backend.current?.ready) backend.current = await electronStudioClient.backendInfo().catch(() => null)
         for (const { chapter, panel } of pending) {
           const now = latest.current.current()
           const liveChapter = now?.chapters.find((item) => item.id === chapter.id)
@@ -89,8 +92,7 @@ export function useDrawingQueue(options: {
           }
           for (const note of request.notes) notes.add(note)
           try {
-            const info = await electronStudioClient.backendInfo().catch(() => null)
-            const job = await postEngineJob(info, request.body)
+            const job = await postEngineJob(backend.current, request.body)
             // The job may have moved on before the answer arrived; its latest record applies at once.
             const seen = useApp.getState().jobs.find((item) => item.id === job.id) ?? job
             latest.current.update((value) =>
@@ -98,9 +100,9 @@ export function useDrawingQueue(options: {
             )
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error)
-            const retryable = Boolean(error && typeof error === 'object' && 'retryable' in error && error.retryable)
+            backend.current = null
             failures += 1
-            latest.current.update((value) => updatePanel(value, chapter.id, panel.id, (item) => markSubmitFailed(item, message, retryable)))
+            latest.current.update((value) => updatePanel(value, chapter.id, panel.id, (item) => markSubmitFailed(item, message)))
           }
         }
       } finally {

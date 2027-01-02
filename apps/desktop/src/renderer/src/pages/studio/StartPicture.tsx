@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { ImageResizeMode } from '@shared/types'
 import { cn } from '../../components/ui'
-import { cloverPictureUrl, useCloverSrc } from '../../lib/clover'
+import { cloverUrl } from '../../lib/clover'
 import { placement, type Size } from './mask'
 
 const FIT: Record<Exclude<ImageResizeMode, 'fit'>, string> = { crop: 'object-cover', stretch: 'object-fill' }
@@ -21,21 +21,16 @@ export function StartPicture({
   canvas: Size
 }): React.JSX.Element {
   const element = useRef<HTMLCanvasElement>(null)
-  const src = useCloverSrc(path)
   useEffect(() => {
     if (resize !== 'fit') return
     let alive = true
-    let image: HTMLImageElement | null = null
-    void cloverPictureUrl(path)
-      .then((url) => {
-        if (!alive) return
-        image = new Image()
-        image.src = url
-        return image.decode()
-      })
+    const image = new Image()
+    image.src = cloverUrl(path)
+    void image
+      .decode()
       .then(() => {
         const context = element.current?.getContext('2d')
-        if (!alive || !image || !context || !image.naturalWidth || !image.naturalHeight) return
+        if (!alive || !context || !image.naturalWidth || !image.naturalHeight) return
         const iw = image.naturalWidth
         const ih = image.naturalHeight
         const place = placement({ width: iw, height: ih }, canvas, 'fit')
@@ -67,5 +62,5 @@ export function StartPicture({
       />
     )
   }
-  return <img src={src} alt="" data-init-backdrop draggable={false} className={cn('absolute inset-0 size-full', FIT[resize])} />
+  return <img src={cloverUrl(path)} alt="" data-init-backdrop draggable={false} className={cn('absolute inset-0 size-full', FIT[resize])} />
 }

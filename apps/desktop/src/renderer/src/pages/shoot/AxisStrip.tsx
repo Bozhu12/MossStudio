@@ -7,7 +7,6 @@ import { call } from '../../lib/api'
 import { cloverUrl } from '../../lib/clover'
 import { useApp } from '../../store'
 import { assetKeyOf, assetThumbSrc, creditLabel, isSfwItem, poseKeyOf, sourceOfItem, thumbKeyOf } from './assets'
-import { CloverPicture } from '../../components/common/CloverImage'
 import { useShootStore } from './shootStore'
 import { Button, FieldLabel, IconButton, Input, cn, useToast } from '../../components/ui'
 
@@ -283,7 +282,7 @@ function Thumb({ entry, icon }: { entry: StripEntry; icon: ReactNode }): React.J
   return (
     <div className="relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-md bg-well text-ink-2">
       {entry.thumb && !failed ? (
-        <CloverPicture src={entry.thumb} alt="" loading="lazy" onError={() => setFailed(true)} className="size-full object-cover" />
+        <img src={entry.thumb} alt="" loading="lazy" onError={() => setFailed(true)} className="size-full object-cover" />
       ) : (
         icon
       )}

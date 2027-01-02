@@ -176,32 +176,6 @@ describe('shoot queue runner', () => {
     expect(postedBodies[1]!['seed']).not.toBe(firstSeed)
   })
 
-  it('does not retry when a submit outcome is uncertain (network loss or lost response)', async () => {
-    vi.useFakeTimers()
-    resetStore({
-      outfits: [{ sourceId: 'src', assetId: 'o0', name: '服装0', localPath: '/assets/o0.png', rating: 'sfw' }],
-      styleIds: ['realistic'],
-    })
-    let calls = 0
-    const runner = makeRunner({
-      postJob: async () => {
-        calls += 1
-        throw Object.assign(new Error('network lost'), { retryable: false })
-      },
-    })
-    await runner.start()
-    const startPromise = runner.startNewBatch()
-    await vi.advanceTimersByTimeAsync(10)
-    const started = await startPromise
-    const batchId = started.batch!.id
-    await vi.waitFor(() => expect(calls).toBe(1))
-    const task = tasksOf(batchId)[0]!
-    expect(task.state).toBe('failed')
-    expect(task.error).toContain('network lost')
-    await vi.advanceTimersByTimeAsync(RETRY_BACKOFF_MS * 4)
-    expect(calls).toBe(1)
-  })
-
   it('resolves the selected style sample at enqueue time and sends it as the last vision reference', async () => {
     const samplePath = '/fixture/data/shoot/styles/realistic/images/img-0002-800x1000.png'
     backend.state.shootStyles.realistic = [

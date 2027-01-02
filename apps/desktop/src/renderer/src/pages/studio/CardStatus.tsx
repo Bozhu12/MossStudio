@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Spinner, cn } from '../../components/ui'
-import { useCloverSrc } from '../../lib/clover'
+import { cloverUrl } from '../../lib/clover'
 import { duration } from '../../lib/format'
 import type { CardJobView } from './jobStatus'
 import { OutputImage } from './OutputImage'
@@ -13,14 +13,14 @@ type LiveProps = NonNullable<CardJobView['preview']> & { alt: string; visible: R
  * flashes blank between frames.
  */
 export function LivePreview({ path, seq, alt, visible }: LiveProps): React.JSX.Element {
-  const src = useCloverSrc(path, seq)
+  const src = cloverUrl(path, seq)
   const [slots, setSlots] = useState<[string | null, string | null]>([null, null])
   const [front, setFront] = useState<0 | 1>(0)
   const [loaded, setLoaded] = useState<[boolean, boolean]>([false, false])
   const back = front === 0 ? 1 : 0
 
   useEffect(() => {
-    if (!src || slots[front] === src || slots[back] === src) return
+    if (slots[front] === src || slots[back] === src) return
     setSlots((current) => {
       const next: [string | null, string | null] = [...current]
       next[back] = src

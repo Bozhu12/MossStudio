@@ -12,8 +12,6 @@ export interface StudioProjectInput {
   page?: number
   /** Mask files the undo history can still bring back; the save keeps them on disk. */
   keepMasks?: string[]
-  expectedUpdatedAt?: string
-  copyAssetsFrom?: string
 }
 
 /**

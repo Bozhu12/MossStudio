@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { Ipc } from '@shared/channels'
 import { ApiError, call } from '../../lib/api'
-import { useCloverSrc } from '../../lib/clover'
+import { cloverUrl } from '../../lib/clover'
 import { usePictureActions } from '../../lib/usePictureActions'
 import { Button, IconButton, Modal, ToastProvider, cn, useToast } from '../ui'
 
@@ -83,7 +83,6 @@ function PictureView({ picture, step }: { picture: Picture; step: (offset: numbe
   const [failed, setFailed] = useState(false)
   const toast = useToast(),
     pictures = usePictureActions(previewError)
-  const src = useCloverSrc(picture.path, picture.seq)
   const data = isRasterData(picture.path),
     artwork = !data && picture.artwork
   const scale = (to: (zoom: number) => number): void =>
@@ -155,7 +154,7 @@ function PictureView({ picture, step }: { picture: Picture; step: (offset: numbe
               crossOrigin="anonymous"
               draggable={false}
               alt={picture.title || '图片预览'}
-              src={data ? picture.path : src}
+              src={data ? picture.path : cloverUrl(picture.path, picture.seq)}
               className={cn(
                 'pointer-events-auto block select-none',
                 picture.grayscale && 'grayscale',

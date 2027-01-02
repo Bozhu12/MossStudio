@@ -70,39 +70,16 @@ function mount(
     waiting.shift()!()
   }
   const board = { current: start }
-  const copyBoard = { current: start }
-  const boards = new Map<number, { current: ProjectCanvas[] }>([
-    [1, board],
-    [2, copyBoard],
-  ])
-  const writes = new Map<number, number>([
-    [1, 0],
-    [2, 0],
-  ])
   const notify = vi.fn()
-  const sessionRef = { current: 1 }
-  const copyingRef = { current: false }
-  const currentBoard = (): { current: ProjectCanvas[] } => boards.get(sessionRef.current) ?? board
   const project = {
-    sessionKey: 1,
-    sessionRef,
-    copyingRef,
-    get canvasesRef() {
-      return currentBoard()
-    },
+    canvasesRef: board,
     selectedRef: { current: 'scene' },
     // A run's writes are saved but never an undo step: they must not use the recording setter.
     setCanvases: () => {
       throw new Error('a run wrote through setCanvases, which records an undo step')
     },
     setRunCanvases: (next: ProjectCanvas[] | ((previous: ProjectCanvas[]) => ProjectCanvas[])) => {
-      writes.set(sessionRef.current, (writes.get(sessionRef.current) ?? 0) + 1)
-      const target = currentBoard()
-      target.current = typeof next === 'function' ? next(target.current) : next
-    },
-    removeRunCanvas: (id: string, session: number) => {
-      const target = boards.get(session)
-      if (target) target.current = target.current.filter((canvas) => canvas.id !== id)
+      board.current = typeof next === 'function' ? next(board.current) : next
     },
     saveNow: async () => ({ id: 'project-1' }),
   } as unknown as StudioProject
@@ -122,30 +99,10 @@ function mount(
   }
   root = createRoot(document.createElement('div'))
   act(() => root!.render(createElement(Probe)))
-  return { api: () => api!, board, copyBoard, writes, sent, notify, release, backend, project, sessionRef }
+  return { api: () => api!, board, sent, notify, release, backend }
 }
 
 describe('studio/useGenerate', () => {
-  it('cancels queued and in-flight runs when the session changes, removing placeholders and never writing the copy', async () => {
-    const { api, sent, release, board, copyBoard, writes, sessionRef, backend } = mount([scene()], { held: true })
-    const first = api().generate('scene')
-    const second = api().generate('scene')
-    await vi.waitFor(() => expect(sent).toHaveLength(1))
-    expect(board.current.filter((item) => item.kind === 'result')).toHaveLength(2)
-    sessionRef.current = 2
-    await release()
-    // The in-flight request returns after the switch too: it is cancelled and never recorded on the copy.
-    expect(await first).toEqual({ queued: false, error: '已取消' })
-    expect(await second).toEqual({ queued: false, error: '已取消' })
-    expect(sent).toHaveLength(1)
-    // The cancel RPC is really sent for the job the old session submitted.
-    expect(backend.callsTo(Ipc.jobCancel)).toEqual([{ id: 'job-1' }])
-    // Placeholders are removed from the old session's board; the copy's board is never written.
-    expect(board.current.filter((item) => item.kind === 'result')).toEqual([])
-    expect(copyBoard.current.filter((item) => item.kind === 'result')).toEqual([])
-    expect(writes.get(2)).toBe(0)
-  })
-
   it('queues every click: three quick ones send three runs, one after another', async () => {
     const { api, board, sent } = mount([scene()])
     const results = await Promise.all([api().generate('scene'), api().generate('scene'), api().generate('scene')])

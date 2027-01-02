@@ -2,7 +2,7 @@ import type { ProjectCanvas } from '@shared/types'
 import { PreviewButton } from '../../components/common/ImageLightbox'
 import { Notice } from '../../components/common/Notice'
 import { Button } from '../../components/ui'
-import { CloverImage } from '../../components/common/CloverImage'
+import { cloverUrl } from '../../lib/clover'
 
 /** The params panel for a picture card: it has no generation settings, only the picture. */
 export function ImageCardPanel({
@@ -20,8 +20,8 @@ export function ImageCardPanel({
         </div>
         {canvas.imagePath ? (
           <PreviewButton path={canvas.imagePath} title={canvas.title} className="h-auto">
-            <CloverImage
-              path={canvas.imagePath}
+            <img
+              src={cloverUrl(canvas.imagePath)}
               alt={canvas.title}
               draggable={false}
               className="max-h-[320px] w-full rounded-lg bg-well object-contain"

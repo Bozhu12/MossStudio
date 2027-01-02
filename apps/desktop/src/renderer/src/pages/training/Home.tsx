@@ -2,7 +2,7 @@ import { ChevronLeft, ImageOff, Package, Palette, Plus, UserRound, type LucideIc
 import { useMemo } from 'react'
 import { TRAINING_KINDS, type TrainingKind, type TrainingProject } from '@shared/training'
 import type { JobRecord } from '@shared/types'
-import { CloverImage } from '../../components/common/CloverImage'
+import { cloverUrl } from '../../lib/clover'
 import { relative } from '../../lib/format'
 import { useApp } from '../../store'
 import { Button, PageHeader, Pill, ProgressBar, Spinner, Tag, cn } from '../../components/ui'
@@ -56,8 +56,8 @@ export function StartTiles({
 
 function Cover({ path, faded, className }: { path: string | null; faded?: boolean; className?: string }): React.JSX.Element {
   return path ? (
-    <CloverImage
-      path={path}
+    <img
+      src={cloverUrl(path)}
       alt=""
       draggable={false}
       className={cn('aspect-square w-full rounded-md bg-[var(--image-placeholder)] object-cover', faded && 'opacity-60', className)}

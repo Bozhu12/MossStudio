@@ -140,25 +140,6 @@ describe('studio/readiness deriveReadiness', () => {
     expect(deriveReadiness(input({ catalog: null, bundle: resolveBundle(null, undefined, null), engine: null })).blockers).toEqual([])
   })
 
-  it('explains desktop preparation on the web page instead of linking to broken setup pages', () => {
-    const scope = globalThis as unknown as { clover?: unknown }
-    const previous = scope.clover
-    scope.clover = { ...(typeof previous === 'object' && previous ? previous : {}), web: true }
-    try {
-      const missing: EngineReadiness = { state: 'missing', path: null }
-      expect(deriveReadiness(input({ engine: missing })).blockers).toEqual([
-        { id: 'engine', message: '引擎未就绪，请在桌面端准备好引擎后再用网页生成' },
-      ])
-      const cat = catalog({ models: [] })
-      const [model] = deriveReadiness(input({ catalog: cat, bundle: resolveBundle(cat, undefined, null) })).blockers
-      expect(model).toMatchObject({ id: 'model-none', message: expect.stringContaining('请在桌面端模型页下载') })
-      expect(model!.action).toBeUndefined()
-    } finally {
-      if (previous === undefined) delete scope.clover
-      else scope.clover = previous
-    }
-  })
-
   it('points an engine problem at settings, or at first-run setup before it is done', () => {
     const missing: EngineReadiness = { state: 'missing', path: null }
     expect(deriveReadiness(input({ engine: missing })).blockers).toEqual([

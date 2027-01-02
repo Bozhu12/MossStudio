@@ -167,36 +167,6 @@ function upsertJob(list: JobRecord[], job: JobRecord): JobRecord[] {
   return [job, ...list.filter((item) => item.id !== job.id)].sort((a, b) => b.startedAt.localeCompare(a.startedAt))
 }
 
-const JOB_STATE_RANK: Record<string, number> = { queued: 0, starting: 1, running: 2, succeeded: 3, failed: 3, canceled: 3 }
-
-function jobNewerRecord(incoming: JobRecord, current: JobRecord): boolean {
-  const rank = (JOB_STATE_RANK[incoming.state] ?? 0) - (JOB_STATE_RANK[current.state] ?? 0)
-  if (rank !== 0) return rank > 0
-  const incomingEnded = incoming.endedAt ?? ''
-  const currentEnded = current.endedAt ?? ''
-  if (incomingEnded !== currentEnded) return incomingEnded > currentEnded
-  const incomingSeq = incoming.preview?.seq ?? -1
-  const currentSeq = current.preview?.seq ?? -1
-  if (incomingSeq !== currentSeq) return incomingSeq > currentSeq
-  const incomingProgress = incoming.progress?.percent ?? incoming.progress?.current ?? 0
-  const currentProgress = current.progress?.percent ?? current.progress?.current ?? 0
-  return incomingProgress >= currentProgress
-}
-
-/**
- * Merge the startup job snapshot with events that arrived while it was in flight.
- * The newer record wins (terminal beats running, later endedAt/progress/preview beats older),
- * so a slow running event cannot overwrite a finished snapshot.
- */
-export function mergeJobStartup(snapshot: JobRecord[], fromEvents: Map<string, JobRecord>): JobRecord[] {
-  const byId = new Map(snapshot.map((job) => [job.id, job]))
-  for (const [id, event] of fromEvents) {
-    const current = byId.get(id)
-    byId.set(id, current && !jobNewerRecord(event, current) ? current : event)
-  }
-  return [...byId.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-}
-
 function upsertDiagnostic(list: Diagnostic[], diagnostic: Diagnostic): Diagnostic[] {
   return [diagnostic, ...list.filter((item) => item.id !== diagnostic.id)].slice(0, 200)
 }
@@ -228,28 +198,6 @@ export const useApp = create<AppStore>((set, get) => {
    */
   const startupJobs = new Map<string, JobRecord>()
   const startupDiagnostics = new Map<string, Diagnostic>()
-  let jobsRecoveryTimer: ReturnType<typeof setTimeout> | null = null
-  function scheduleJobsRecovery(): void {
-    if (jobsRecoveryTimer !== null) return
-    jobsRecoveryTimer = setTimeout(() => {
-      jobsRecoveryTimer = null
-      void (async () => {
-        try {
-          const list = await call<JobRecord[]>(Ipc.jobList)
-          const current = get().jobs
-          const merged = mergeJobStartup(list, new Map(current.map((job) => [job.id, job])))
-          set({
-            jobs: merged,
-            activeJobId: merged.find((job) => job.state === 'running' || job.state === 'starting')?.id ?? get().activeJobId,
-            ready: true,
-          })
-          startupJobs.clear()
-        } catch {
-          scheduleJobsRecovery()
-        }
-      })()
-    }, 2000)
-  }
   const eventCounts = { update: 0, mossInferDownload: 0, catalog: 0 }
   /** Versions, steps and announcement ids already surfaced, so repeated pushes stay quiet. */
   const announced = new Set<string>()
@@ -563,8 +511,7 @@ export const useApp = create<AppStore>((set, get) => {
             : engineDownload.status === 'fulfilled'
               ? engineDownload.value
               : null
-        const jobsReady = jobs.status === 'fulfilled'
-        const jobList = mergeJobStartup(jobsReady ? jobs.value : [], startupJobs)
+        const jobList = mergeStartup(jobs.status === 'fulfilled' ? jobs.value : [], startupJobs, upsertJob)
         set({
           env: env.status === 'fulfilled' ? env.value : null,
           update: updateState,
@@ -577,20 +524,16 @@ export const useApp = create<AppStore>((set, get) => {
           mossInferDownload: engineDownloadState,
           engineReadiness: readiness.status === 'fulfilled' ? withEngineDownload(readiness.value, engineDownloadState) : null,
           activeJobId: jobList.find((job) => job.state === 'running' || job.state === 'starting')?.id ?? null,
-          ready: jobsReady,
+          ready: true,
         })
         startupDownloads.clear()
         startupJobs.clear()
         startupDiagnostics.clear()
-        if (!jobsReady) {
-          scheduleJobsRecovery()
-        } else {
-          const queued = queuedRows.status === 'fulfilled' ? queuedRows.value.filter((row) => row.state === 'queued') : []
-          for (const deviceId of new Set(queued.map((row) => row.deviceId))) {
-            setTimeout(() => {
-              void get().startNextQueued(deviceId)
-            }, 800)
-          }
+        const queued = queuedRows.status === 'fulfilled' ? queuedRows.value.filter((row) => row.state === 'queued') : []
+        for (const deviceId of new Set(queued.map((row) => row.deviceId))) {
+          setTimeout(() => {
+            void get().startNextQueued(deviceId)
+          }, 800)
         }
         if (updateState) announceUpdate(updateState)
       } catch (error) {

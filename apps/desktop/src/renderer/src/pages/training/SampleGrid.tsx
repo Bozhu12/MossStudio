@@ -1,5 +1,5 @@
 import { PreviewButton } from '../../components/common/ImageLightbox'
-import { CloverImage } from '../../components/common/CloverImage'
+import { cloverUrl } from '../../lib/clover'
 import { cn } from '../../components/ui'
 import type { SampleColumn } from './sampleGridModel'
 
@@ -90,7 +90,7 @@ export function SampleGrid({
                       {column.pending ? column.pendingText : ''}
                     </span>
                   )
-                const picture = <CloverImage path={image} alt="" draggable={false} className="size-full object-cover" />
+                const picture = <img src={cloverUrl(image)} alt="" draggable={false} className="size-full object-cover" />
                 return (
                   <div key={column.step} className={cn(cell, 'group relative bg-[var(--image-placeholder)]')}>
                     {pick ? (

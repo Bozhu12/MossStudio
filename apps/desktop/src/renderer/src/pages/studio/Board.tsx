@@ -138,9 +138,7 @@ export interface BoardProps {
   /** A drop the board cannot use (not a picture, not a model): said out loud, never dropped silently. */
   onRefuseDrop: () => void
   /** A painted mask to store for a canvas (null: nothing painted any more). */
-  onSaveMask: (canvasId: string, png: Uint8Array | null, session?: number) => void
-  maskSessionKey?: number
-  maskSessionRef?: { readonly current: number }
+  onSaveMask: (canvasId: string, png: Uint8Array | null) => void
   /** What an empty input slot's menu does (add from the board or a file, choose a control adapter). */
   portActions: PortActions
   /** The model chip of a card: its short name, and whether it is ready to use. */
@@ -1240,7 +1238,7 @@ export function Board(props: BoardProps): React.JSX.Element {
             stripPointerDown: (index: number, event: React.PointerEvent<HTMLButtonElement>) =>
               runDrag.start(canvas.id, film!.items[index]!, event),
             cancelQueued: (runId: string) => cancelRuns(film?.queued.filter((run) => run.id === runId) ?? []),
-            saveMask: (png: Uint8Array | null, session?: number) => props.onSaveMask(canvas.id, png, session),
+            saveMask: (png: Uint8Array | null) => props.onSaveMask(canvas.id, png),
             changeDescription: (text: string) => props.onChangeDescription(canvas.id, text),
             stopParse: () => props.onStopParse(canvas.id),
             portDown: (event: React.PointerEvent<HTMLElement>) => connect.start(canvas, event),
@@ -1342,8 +1340,6 @@ export function Board(props: BoardProps): React.JSX.Element {
                       brush,
                       command: maskCommand,
                       onSave: on.saveMask,
-                      sessionKey: props.maskSessionKey,
-                      sessionRef: props.maskSessionRef,
                     }
                   : null
               }

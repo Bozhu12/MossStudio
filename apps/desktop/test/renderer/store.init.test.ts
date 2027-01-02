@@ -89,31 +89,15 @@ describe('store.init', () => {
   it('tolerates individual slice failures and keeps the rest', async () => {
     const { backend, store } = await loadStore('ready')
     backend.fail(Ipc.modelsCatalog)
+    backend.fail(Ipc.jobList)
     backend.fail(Ipc.engineStatus)
     await store().init()
     expect(store().ready).toBe(true)
     expect(store().catalog).toBeNull()
+    expect(store().jobs).toEqual([])
     expect(store().engineReadiness).toBeNull()
     expect(store().activeJobId).toBeNull()
     expect(store().devices).toHaveLength(1)
-  })
-
-  it('stays unready when the first job list fails and becomes ready after the retried snapshot', async () => {
-    vi.useFakeTimers()
-    try {
-      const { backend, store } = await loadStore('ready')
-      backend.state.jobs = [jobFixture({ id: 'late', state: 'running' })]
-      backend.fail(Ipc.jobList, {}, { times: 1 })
-      await store().init()
-      expect(store().ready).toBe(false)
-      expect(store().jobs).toEqual([])
-      await vi.advanceTimersByTimeAsync(2000)
-      expect(store().ready).toBe(true)
-      expect(store().jobs.map((job) => job.id)).toEqual(['late'])
-      expect(store().activeJobId).toBe('late')
-    } finally {
-      vi.useRealTimers()
-    }
   })
 
   it('reports a settings failure as an error and does not subscribe to events', async () => {

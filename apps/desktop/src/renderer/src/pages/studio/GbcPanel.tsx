@@ -8,7 +8,7 @@ import { Button, FieldLabel, Segmented, Select, Spinner, Textarea, useToast } fr
 import { Notice } from '../../components/common/Notice'
 import { useModelGate } from '../../components/common/ProviderDialog'
 import { call, onEvent } from '../../lib/api'
-import { CloverImage } from '../../components/common/CloverImage'
+import { cloverUrl } from '../../lib/clover'
 import { useGbcJob, useGbcState } from '../../lib/gbc'
 import { useApp } from '../../store'
 import { GalleryPicker } from './GalleryPicker'
@@ -197,8 +197,8 @@ export function GbcPanel({
           {source ? (
             <div className="flex flex-col gap-2">
               <div className="relative overflow-hidden rounded-lg bg-well">
-                <CloverImage
-                  path={source.path}
+                <img
+                  src={cloverUrl(source.path)}
                   alt={source.title}
                   className="block w-full"
                   onLoad={(event) => {

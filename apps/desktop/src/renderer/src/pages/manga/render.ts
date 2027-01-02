@@ -10,7 +10,7 @@ import {
   type Rect,
 } from '@shared/manga/layouts'
 import { panelPicture, type MangaBalloon, type MangaPage, type MangaSeries } from '@shared/manga/model'
-import { cloverPictureUrl } from '../../lib/clover'
+import { cloverUrl } from '../../lib/clover'
 
 /**
  * Drawing a finished page: paper, each panel's picture cropped to its frame,
@@ -28,27 +28,20 @@ export type PictureCache = Map<string, HTMLImageElement | null>
 
 export function loadPicture(path: string, cache: PictureCache): Promise<HTMLImageElement | null> {
   if (cache.has(path)) return Promise.resolve(cache.get(path) ?? null)
-  return cloverPictureUrl(path)
-    .then(
-      (src) =>
-        new Promise<HTMLImageElement | null>((resolve) => {
-          const image = new Image()
-          image.crossOrigin = 'anonymous'
-          image.onload = () => {
-            cache.set(path, image)
-            resolve(image)
-          }
-          image.onerror = () => {
-            cache.set(path, null)
-            resolve(null)
-          }
-          image.src = src
-        }),
-    )
-    .catch(() => {
+  return new Promise((resolve) => {
+    const image = new Image()
+    // clover:// answers with CORS headers, so the canvas stays exportable.
+    image.crossOrigin = 'anonymous'
+    image.onload = () => {
+      cache.set(path, image)
+      resolve(image)
+    }
+    image.onerror = () => {
       cache.set(path, null)
-      return null
-    })
+      resolve(null)
+    }
+    image.src = cloverUrl(path)
+  })
 }
 
 function coverImage(ctx: CanvasRenderingContext2D, image: HTMLImageElement, x: number, y: number, w: number, h: number): void {

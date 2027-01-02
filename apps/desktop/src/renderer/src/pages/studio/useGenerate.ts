@@ -71,8 +71,6 @@ interface PreparedRun {
   remoteModelPath?: string
   /** What Activity names the job after: the model, or the Worker host that brings its own. */
   modelName: string
-  /** The project session at the click; a switch (e.g. 另存为副本) cancels the queued send. */
-  session: number
 }
 
 type RunResult = { queued: boolean; canvasId?: string; jobId?: string; error?: string }
@@ -104,6 +102,7 @@ export function useGenerate(options: {
   generate: (canvasId?: string, seed?: SeedMode, runOptions?: { smaller?: boolean }) => Promise<RunResult>
 } {
   const chain = useRef<Promise<unknown>>(Promise.resolve())
+  const backend = useRef<BackendInfo | null>(null)
   const latest = useRef(options)
   latest.current = options
 
@@ -114,12 +113,7 @@ export function useGenerate(options: {
 
   /** Everything that does not wait: checks, seed, and the run's own card on the board. */
   const prepare = useCallback(
-    (
-      requestedId: string | null,
-      seedMode: SeedMode,
-      runOptions: { smaller?: boolean },
-      session: number,
-    ): PreparedRun | { error: string } => {
+    (requestedId: string | null, seedMode: SeedMode, runOptions: { smaller?: boolean }): PreparedRun | { error: string } => {
       const { project, catalog, preferredBundleId, remoteHost } = latest.current
       let canvases = project.canvasesRef.current
       let found = canvases.find((canvas) => canvas.id === requestedId)
@@ -236,7 +230,6 @@ export function useGenerate(options: {
         remoteHost,
         remoteModelPath,
         modelName: workerHost ? (hasRealWorkerModel ? choice.bundle.name : workerHost.name || choice.bundle.name) : choice.bundle.name,
-        session,
       }
     },
     [],
@@ -247,14 +240,6 @@ export function useGenerate(options: {
     async (run: PreparedRun): Promise<RunResult> => {
       const { project, controlAdapters = [], controlAdaptersLoaded, notify } = latest.current
       const { taskId, source, remoteHost, canvases } = run
-      const stale = (): boolean => run.session !== latest.current.project.sessionRef.current || latest.current.project.copyingRef.current
-      /** Abandons this run; the placeholder is removed only from the session it was made in. */
-      const abandon = async (jobId?: string): Promise<RunResult> => {
-        if (jobId) await call(Ipc.jobCancel, { id: jobId }).catch(() => undefined)
-        latest.current.project.removeRunCanvas(taskId, run.session)
-        return { queued: false, error: '已取消' }
-      }
-      if (stale()) return abandon()
       const present = (): boolean => project.canvasesRef.current.some((canvas) => canvas.id === taskId)
       // Called off while it waited its turn: it never goes out.
       if (!present()) return { queued: false, error: '已取消' }
@@ -272,7 +257,6 @@ export function useGenerate(options: {
                 hostId: remoteHost?.id,
               }).catch(() => null)
             : null
-        if (stale()) return abandon()
         const resolved = resolveJobInputs(run.generating, { canvases, features, worker, controlAdapters, controlAdaptersLoaded })
         if (resolved.blockers.length) {
           // Refused before it went out: nothing to keep on the board.
@@ -281,13 +265,14 @@ export function useGenerate(options: {
         }
         if (!present()) return { queued: false, error: '已取消' }
         const saved = await project.saveNow({ canvases: project.canvasesRef.current, selectedCanvasId: project.selectedRef.current })
-        if (stale() || saved === undefined) return abandon()
         if (!saved) throw new Error('项目没有保存成功，请稍后再试')
 
-        const info = await electronStudioClient.backendInfo().catch(() => null)
-        if (stale()) return abandon()
+        let info = backend.current
+        if (!info?.ready) {
+          info = await electronStudioClient.backendInfo().catch(() => null)
+          backend.current = info
+        }
         if (!info?.ready || !info.url || !info.token) throw new Error('生成服务还在启动，请稍等几秒再试')
-        const desktopKey = (info as BackendInfo & { desktopKey?: string }).desktopKey
 
         const controller = new AbortController()
         const timer = window.setTimeout(() => controller.abort(), SUBMIT_TIMEOUT_MS)
@@ -296,11 +281,7 @@ export function useGenerate(options: {
         try {
           response = await fetch(`${info.url}/api/engine-jobs`, {
             method: 'POST',
-            headers: {
-              'content-type': 'application/json',
-              authorization: `Bearer ${info.token}`,
-              ...(desktopKey ? { 'x-clover-desktop': desktopKey } : {}),
-            },
+            headers: { 'content-type': 'application/json', authorization: `Bearer ${info.token}` },
             signal: controller.signal,
             body: JSON.stringify({
               projectId: saved.id,
@@ -339,11 +320,6 @@ export function useGenerate(options: {
         } finally {
           window.clearTimeout(timer)
         }
-        if (stale()) {
-          // The project switched while the request was in flight: cancel the submitted job and keep the new board clean.
-          const sentId = isJobRecord(body) ? body.id : undefined
-          return abandon(sentId)
-        }
         if (!response.ok) {
           submitHttpStatus = response.status
           throw new Error(errorMessage(body, response.status))
@@ -371,11 +347,9 @@ export function useGenerate(options: {
           ),
         )
         const linked = await project.saveNow()
-        if (stale() || linked === undefined) return abandon(jobId)
         if (!linked) notify('已开始生成，但项目没有保存成功；进度可以在「活动」里查看', 'error')
         return { queued: true, canvasId: taskId, jobId }
       } catch (error) {
-        if (stale()) return abandon()
         const message = error instanceof Error ? error.message : String(error)
         if (present()) {
           const statusClass = httpStatusClass(submitHttpStatus)
@@ -414,12 +388,9 @@ export function useGenerate(options: {
   const generate = useCallback(
     (canvasId?: string, seedMode: SeedMode = 'auto', runOptions: { smaller?: boolean } = {}): Promise<RunResult> => {
       const id = canvasId ?? latest.current.project.selectedRef.current
-      if (latest.current.project.copyingRef.current) return Promise.resolve(fail('项目正在另存为副本，请稍候'))
-      const session = latest.current.project.sessionRef.current
       const start = (): Promise<RunResult> => {
-        if (latest.current.project.sessionRef.current !== session) return Promise.resolve({ queued: false, error: '已取消' })
         // The canvas and its settings are taken now, at the click, whatever happens before its turn.
-        const prepared = prepare(id, seedMode, runOptions, session)
+        const prepared = prepare(id, seedMode, runOptions)
         if ('error' in prepared) return Promise.resolve(fail(prepared.error))
         const go = (): Promise<RunResult> => send(prepared)
         const result = chain.current.then(go, go)

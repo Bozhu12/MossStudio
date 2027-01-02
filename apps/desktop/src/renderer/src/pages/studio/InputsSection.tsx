@@ -5,7 +5,7 @@ import { cliEngineNote } from '@shared/cliEngine'
 import { Notice } from '../../components/common/Notice'
 import { MenuItem, Popover } from '../../components/common/Popover'
 import { Button, LoadingRow, Segmented, Select } from '../../components/ui'
-import { CloverImage } from '../../components/common/CloverImage'
+import { cloverUrl } from '../../lib/clover'
 import { strength } from '../../lib/format'
 import { FieldLabel, OptionalNumberInput, SliderField, SlotHeader, SlotRow } from './InputControls'
 import {
@@ -70,7 +70,7 @@ function SourceRow({
         <span className="flex size-10 items-center justify-center overflow-hidden rounded-md bg-well-strong">
           {picture ? (
             <PreviewButton path={picture} title={label} artwork={source?.kind !== 'image'}>
-              <CloverImage path={picture} alt="" draggable={false} className="size-full object-cover" />
+              <img src={cloverUrl(picture)} alt="" draggable={false} className="size-full object-cover" />
             </PreviewButton>
           ) : (
             <ImageOff className="size-4 text-ink-2" strokeWidth={1.6} aria-hidden="true" />
