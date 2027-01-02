@@ -1061,7 +1061,7 @@ function defaultHandlers(): Map<string, Handler> {
   // LAN web access follows the feature switch.
   h.set(Ipc.webAccessInfo, (_, { state }): WebAccessInfo =>
     state.settings.lanWebEnabled
-      ? { ready: true, urls: ['http://192.168.1.20:7860/?token=fixture'], token: 'fixture', port: 7860, instanceId: 'fixture' }
+      ? { ready: true, urls: ['http://192.168.1.20:7860/#token=fixture'], token: 'fixture', port: 7860, instanceId: 'fixture' }
       : { ready: false, urls: [], token: null, port: null, instanceId: null },
   )
 
@@ -1225,14 +1225,28 @@ function defaultHandlers(): Map<string, Handler> {
   h.set(Ipc.projectsList, (_, { state }) => state.projects.map(projectSummary))
   h.set(Ipc.projectGet, (payload, { state }) => state.projects.find((project) => project.id === p<{ id: string }>(payload).id) ?? null)
   h.set(Ipc.projectSave, (payload, { state }) => {
-    const input = payload as Omit<ProjectDocument, 'schemaVersion' | 'id' | 'createdAt' | 'updatedAt'> & { id?: string }
+    const input = payload as Omit<ProjectDocument, 'schemaVersion' | 'id' | 'createdAt' | 'updatedAt'> & {
+      id?: string
+      expectedUpdatedAt?: string
+      keepMasks?: string[]
+      copyAssetsFrom?: string
+    }
     const existing = state.projects.find((project) => project.id === input.id)
+    // Like saveProject in main: check the optimistic lock only when the caller sends expectedUpdatedAt.
+    if (input.id && input.expectedUpdatedAt !== undefined) {
+      if (!existing || existing.updatedAt !== input.expectedUpdatedAt) {
+        throw new MockIpcError('E_PROJECT_CONFLICT', '项目已在其他窗口被修改，请重新载入后再保存')
+      }
+    }
+    const base = Date.parse(FIXTURE_NOW)
+    const nextMs = existing ? Math.max(base, Date.parse(existing.updatedAt) + 1) : base
+    const { expectedUpdatedAt: _expected, keepMasks: _keepMasks, copyAssetsFrom: _copyAssetsFrom, ...fields } = input
     const project: ProjectDocument = {
-      ...input,
+      ...fields,
       schemaVersion: 3,
       id: input.id ?? `project-${state.projects.length + 1}`,
       createdAt: existing?.createdAt ?? FIXTURE_NOW,
-      updatedAt: FIXTURE_NOW,
+      updatedAt: new Date(nextMs).toISOString(),
     }
     state.projects = [project, ...state.projects.filter((item) => item.id !== project.id)]
     return project

@@ -138,6 +138,8 @@ function usePassiveRendererErrorCapture(enabled: boolean): void {
   }, [enabled])
 }
 
+const isWebPage = (): boolean => Boolean((window as unknown as { clover?: { web?: boolean } }).clover?.web)
+
 function StudioShell(): React.JSX.Element {
   const location = useLocation()
   const navigate = useNavigate()
@@ -201,7 +203,7 @@ function StudioShell(): React.JSX.Element {
             <SetupPage />
           </ErrorBoundary>
         </main>
-        <DiagnosticsConsentModal />
+        {isWebPage() ? null : <DiagnosticsConsentModal />}
       </div>
     )
   }
@@ -223,7 +225,7 @@ function StudioShell(): React.JSX.Element {
       </div>
       <ModelImportHost />
       <ImageLightbox key={pathname} />
-      <DiagnosticsConsentModal />
+      {isWebPage() ? null : <DiagnosticsConsentModal />}
     </div>
   )
 }
