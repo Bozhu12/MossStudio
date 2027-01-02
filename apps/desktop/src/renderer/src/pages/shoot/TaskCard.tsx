@@ -2,7 +2,7 @@ import { Heart, Image as ImageIcon, Maximize2, Send } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { ShootBatch, ShootTask, ShootTaskState } from '@shared/shoot'
-import { cloverUrl } from '../../lib/clover'
+import { CloverImage } from '../../components/common/CloverImage'
 import { openImagePreview } from '../../components/common/ImageLightbox'
 import { Button, IconButton, Pill, ProgressBar, Tag, useToast } from '../../components/ui'
 import { useApp } from '../../store'
@@ -105,7 +105,7 @@ export function TaskCard({
     >
       <div className="relative aspect-square w-full bg-well">
         {output ? (
-          <img src={cloverUrl(output.path)} alt={summary} loading="lazy" className="size-full object-cover" />
+          <CloverImage path={output.path} alt={summary} loading="lazy" className="size-full object-cover" />
         ) : (
           <div className="flex size-full items-center justify-center text-ink-3">
             <ImageIcon className="size-8" strokeWidth={1.6} />

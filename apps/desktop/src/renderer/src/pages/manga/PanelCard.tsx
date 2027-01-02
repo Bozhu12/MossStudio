@@ -17,7 +17,7 @@ import { ANGLE_LABEL, SHOT_LABEL, compilePanelPrompt } from '@shared/manga/promp
 import { approve, reject } from '@shared/manga/queue'
 import { Ipc } from '@shared/channels'
 import { call } from '../../lib/api'
-import { cloverUrl } from '../../lib/clover'
+import { CloverImage } from '../../components/common/CloverImage'
 import { PreviewButton } from '../../components/common/ImageLightbox'
 import { Notice } from '../../components/common/Notice'
 import { PromptBlock } from '../../components/common/PromptBlock'
@@ -76,8 +76,8 @@ export function PanelCard({
                 grayscale={series.style.monochrome}
                 gallery={panel.takes.map((take) => ({ ...take, title: label, artwork: true, grayscale: series.style.monochrome }))}
               >
-                <img
-                  src={cloverUrl(picture.path)}
+                <CloverImage
+                  path={picture.path}
                   alt={`${label}的画面`}
                   className={cn('size-full object-contain', series.style.monochrome && 'grayscale')}
                 />
@@ -97,7 +97,7 @@ export function PanelCard({
                   onClick={() => setShown(index)}
                   className={cn('size-8 overflow-hidden rounded-md bg-well', index === shownIndex && 'outline-2 outline-accent')}
                 >
-                  <img src={cloverUrl(take.path)} alt="" className={cn('size-full object-cover', series.style.monochrome && 'grayscale')} />
+                  <CloverImage path={take.path} alt="" className={cn('size-full object-cover', series.style.monochrome && 'grayscale')} />
                 </button>
               ))}
             </div>
