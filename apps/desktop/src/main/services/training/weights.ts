@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import type { Settings } from '@shared/types'
 import { codedError } from '../../lib/codedError'
 import { paths } from '../../lib/paths'
+import { resolveSourcePolicy } from '../../lib/localPath'
 import { bundleBinding, plannedBundleFolder, prepareModelBundle } from '../modelBundles'
 import { fileSize, linkInPlace, safePath } from '../modelFiles'
 import { componentSnapshot } from '../models'
@@ -18,7 +19,7 @@ export function comfyWeightsFolder(settings: Settings, bundleId: string): string
 }
 
 async function singleFile(id: string, settings: Settings): Promise<string> {
-  const { model, record, root } = await componentSnapshot(id, settings)
+  const { model, record, root } = await componentSnapshot(id, settings, resolveSourcePolicy(settings, false))
   const weights = record.entries.filter((file) => file.path.endsWith('.safetensors'))
   if (weights.length !== 1) throw codedError('E_TRAINING_WEIGHTS', `「${model.name}」的文件不完整。请在模型库修复它。`)
   return safePath(root, weights[0]!.path)
@@ -28,7 +29,7 @@ async function singleFile(id: string, settings: Settings): Promise<string> {
 export async function plannedWeightsFolder(settings: Settings): Promise<{ bundleId: string; path: string }> {
   const bundle = await installedBaseBundle(settings)
   if (bundle && bundle.id !== 'moss-base-int8')
-    return { bundleId: bundle.id, path: await plannedBundleFolder(bundleBinding(bundle), settings) }
+    return { bundleId: bundle.id, path: await plannedBundleFolder(bundleBinding(bundle), settings, resolveSourcePolicy(settings, false)) }
   return { bundleId: 'moss-base-int8', path: comfyWeightsFolder(settings, 'moss-base-int8') }
 }
 
@@ -36,7 +37,8 @@ export async function plannedWeightsFolder(settings: Settings): Promise<{ bundle
 export async function localWeightsFolder(settings: Settings): Promise<{ bundleId: string; path: string }> {
   const bundle = await installedBaseBundle(settings)
   if (!bundle) throw codedError('E_TRAINING_WEIGHTS', '还没有 MOSS-Image Base 模型。先在训练页点「准备」。')
-  if (bundle.id !== 'moss-base-int8') return { bundleId: bundle.id, path: await prepareModelBundle(bundleBinding(bundle), settings) }
+  if (bundle.id !== 'moss-base-int8')
+    return { bundleId: bundle.id, path: await prepareModelBundle(bundleBinding(bundle), settings, resolveSourcePolicy(settings, false)) }
   const folder = comfyWeightsFolder(settings, bundle.id)
   const parts = [
     [bundle.components.dit, COMFY_WEIGHT_FILES.dit],

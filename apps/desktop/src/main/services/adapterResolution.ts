@@ -1,5 +1,6 @@
 import type { Settings } from '@shared/types'
 import { AdapterResolutionError, normalizeCanvasAdapters, resolveAdapterSelection, type ResolvedLora } from '@shared/adapters'
+import { DENY_SOURCE_POLICY, resolveLocalPath, type SourcePolicy } from '../lib/localPath'
 import { findAdapterName, resolveAdapterFile } from './models'
 
 export { AdapterResolutionError }
@@ -8,6 +9,8 @@ export type { ResolvedLora }
 export interface ResolveAdapterOptions {
   /** Set when the job runs on a remote engine host. */
   hostId?: string
+  /** Server-side source policy for adapter resolution. */
+  policy?: SourcePolicy
 }
 
 /**
@@ -29,8 +32,16 @@ export async function resolveCanvasAdapters(
   if (options.hostId) {
     throw new AdapterResolutionError('远端引擎暂不支持 LoRA：请把此 Canvas 切换到本机 MossInfer，或先移除 LoRA')
   }
-  return resolveAdapterSelection(adapters, {
-    resolveFile: (id) => resolveAdapterFile(settings, id),
-    nameOf: (id) => findAdapterName(settings, id),
+  const policy = options.policy ?? DENY_SOURCE_POLICY
+  const resolved = await resolveAdapterSelection(adapters, {
+    resolveFile: (id) => resolveAdapterFile(settings, id, policy),
+    nameOf: (id) => findAdapterName(settings, id, policy),
   })
+  const safe: ResolvedLora[] = []
+  for (const adapter of resolved) {
+    const path = await resolveLocalPath(adapter.path, policy)
+    if (!path) throw new AdapterResolutionError('LoRA 权重位于网络位置或无法读取，请改到本机文件夹后再生成')
+    safe.push({ ...adapter, path })
+  }
+  return safe
 }

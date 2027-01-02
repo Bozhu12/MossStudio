@@ -34,8 +34,15 @@ export function setEngineRoot(next: string | null): void {
   engineRootOverride = next
 }
 
+/** Resolves a configured folder while keeping a network-looking path intact: POSIX resolve folds a leading `//` into `/`, which would hide it from the source policy. */
+function resolveCustomDir(custom?: string | null): string | null {
+  const value = custom?.trim()
+  if (!value) return null
+  return /^(\\\\|\/\/)/.test(value) ? value : resolve(value)
+}
+
 export function modelsRoot(custom?: string | null): string {
-  return custom ? resolve(custom) : join(root(), 'models')
+  return resolveCustomDir(custom) ?? join(root(), 'models')
 }
 
 export function modelStorageRoot(
@@ -44,8 +51,8 @@ export function modelStorageRoot(
   directories?: Partial<ModelDirectories>,
 ): string {
   const key = role === 'text_encoder' ? 'textEncoder' : role === 'full' ? null : role
-  const custom = key ? directories?.[key]?.trim() : null
-  if (custom) return resolve(custom)
+  const custom = key ? resolveCustomDir(directories?.[key]) : null
+  if (custom) return custom
   const folder: Record<ModelEntry['role'], string> = {
     full: '',
     dit: 'moss',
@@ -57,8 +64,7 @@ export function modelStorageRoot(
 }
 
 export function adapterStorageRoot(customModelsRoot?: string | null, directories?: Partial<ModelDirectories>): string {
-  const custom = directories?.adapters?.trim()
-  return custom ? resolve(custom) : join(modelsRoot(customModelsRoot), 'adapters')
+  return resolveCustomDir(directories?.adapters) ?? join(modelsRoot(customModelsRoot), 'adapters')
 }
 
 export const paths = {

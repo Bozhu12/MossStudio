@@ -10,6 +10,7 @@ import { codedError, errorCode } from '../../lib/codedError'
 import { freeSpace } from '../../lib/disk'
 import { emit } from '../../lib/events'
 import { paths } from '../../lib/paths'
+import { resolveSourcePolicy } from '../../lib/localPath'
 import { getGpuInventory } from '../devices'
 import { getCatalog, installBundle, modelMissingBytes, waitForDownload } from '../models'
 import { getSettings } from '../settings'
@@ -128,7 +129,7 @@ function bundleInstalled(bundle: ModelBundle, installed: Set<string>): boolean {
 
 /** The base bundle a local run trains on, preferring the INT8 one; null when neither is installed. */
 export async function installedBaseBundle(settings: Settings): Promise<ModelBundle | null> {
-  const catalog = await getCatalog(settings)
+  const catalog = await getCatalog(settings, false, resolveSourcePolicy(settings, false))
   const installed = new Set(catalog.models.filter((model) => model.installed).map((model) => model.id))
   for (const id of BASE_BUNDLE_IDS) {
     const bundle = catalog.bundles.find((item) => item.id === id)
@@ -140,12 +141,12 @@ export async function installedBaseBundle(settings: Settings): Promise<ModelBund
 async function localBaseModel(settings: Settings): Promise<TrainingReadiness['baseModel']> {
   const bundle = await installedBaseBundle(settings)
   if (bundle) return { bundleId: bundle.id, name: bundle.name, installed: true, missingBytes: 0 }
-  const catalog = await getCatalog(settings)
+  const catalog = await getCatalog(settings, false, resolveSourcePolicy(settings, false))
   const download = catalog.bundles.find((item) => item.id === BASE_DOWNLOAD)
   let missingBytes = 0
   for (const id of download ? [...Object.values(download.components), download.support] : []) {
     const model = catalog.models.find((item) => item.id === id)
-    if (model && !model.installed) missingBytes += await modelMissingBytes(settings, model)
+    if (model && !model.installed) missingBytes += await modelMissingBytes(settings, model, resolveSourcePolicy(settings, false))
   }
   return { bundleId: BASE_DOWNLOAD, name: download?.name ?? BASE_NAME, installed: false, missingBytes }
 }

@@ -141,6 +141,8 @@ export interface ModelSource {
   id: string
   kind: ModelSourceKind
   path: string
+  /** Set when the desktop folder picker explicitly authorized this source (including a network share). */
+  desktopAuthorized?: boolean
 }
 
 export interface ModelSourceFile {
