@@ -5,7 +5,10 @@ import {
   WEB_CORS_ALLOW_HEADERS,
   isWebBlockedApiRoute,
   isWebEventChannel,
+  webControlAdaptersView,
   webEventPayload,
+  webJobView,
+  webModelsView,
   webSettingsPatch,
   webSettingsView,
 } from '@shared/webPolicy'
@@ -151,6 +154,61 @@ describe('web settings policy', () => {
       expect(payload['theme']).toBe('dark')
       expect(JSON.stringify(payload)).not.toContain('secret')
       for (const secret of ['gitMirror', 'pipIndex', 'modelsRoot', 'lanWebPort', 'pythonPath']) expect(payload).not.toHaveProperty(secret)
+    }
+  })
+
+  it('projects model entries and control adapters without local or UNC paths', () => {
+    const models = webModelsView([
+      { id: 'm1', name: 'Base', provider: 'local', repo: 'org/repo', localPath: 'D:\\models\\base' } as never,
+      { id: 'm2', name: 'Shared', provider: 'local', repo: '\\\\nas\\share\\m2', localPath: '\\\\nas\\share\\m2' } as never,
+    ])
+    expect(models[0]).toMatchObject({ id: 'm1', name: 'Base' })
+    expect(models[0]!.localPath).toBeUndefined()
+    expect(JSON.stringify(models)).not.toContain('D:\\')
+    expect(JSON.stringify(models)).not.toContain('\\\\nas')
+    const adapters = webControlAdaptersView([
+      { id: 'a', path: '\\\\nas\\ctrl\\x.safetensors' },
+      { id: 'b', path: 'C:\\models\\y.safetensors' },
+      { id: 'c', path: 'z.safetensors' },
+    ] as never)
+    expect(adapters.map((item) => item.id)).toEqual(['c'])
+    expect(JSON.stringify(adapters)).not.toMatch(/\\\\nas|C:\\/)
+  })
+
+  it('projects jobs and job events without model snapshot, adapter or control paths', () => {
+    const job = {
+      id: 'job-1',
+      instanceId: 'local',
+      instanceName: 'This computer',
+      mode: 'runner',
+      state: 'running',
+      stage: 'denoise',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      params: {
+        prompt: 'x',
+        negativePrompt: '',
+        width: 1024,
+        height: 1024,
+        steps: 20,
+        cfg: 3,
+        seed: 1,
+        profile: 'base',
+        adapters: [{ path: 'E:\\lora.safetensors', strength: 0.8 }],
+      },
+      progress: { stage: 'denoise', current: 1, total: 20, percent: 5 },
+      modelSnapshot: { bundleId: 'moss-sft', path: '\\\\nas\\m', files: { ditFile: 'C:\\dit.safetensors' } },
+      controlModelPath: 'F:\\ctrl',
+      logPath: 'C:\\logs\\job.jsonl',
+    }
+    const view = webJobView(job as never)
+    const text = JSON.stringify(view)
+    expect(text).not.toMatch(/\\\\nas|E:\\|F:\\|C:\\/)
+    expect((view.params.adapters as Array<{ strength: number }>)[0]!.strength).toBe(0.8)
+    expect((view.params.adapters as Array<Record<string, unknown>>)[0]!.path).toBeUndefined()
+    const event = webEventPayload(Events.job, job)
+    expect(event.forward).toBe(true)
+    if (event.forward) {
+      expect(JSON.stringify(event.payload)).not.toMatch(/\\\\nas|E:\\|F:\\|C:\\/)
     }
   })
 

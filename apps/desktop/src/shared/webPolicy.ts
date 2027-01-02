@@ -1,5 +1,5 @@
 import { Events } from './channels'
-import type { Settings } from './types'
+import type { Catalog, ControlAdapterEntry, JobParams, JobRecord, ModelEntry, Settings } from './types'
 import { UI_SCALES } from './uiScale'
 
 /** Settings the LAN web page may change: look and feel only, never paths, engines, network or hosts. */
@@ -101,11 +101,107 @@ export function isWebEventChannel(channel: string): boolean {
   return WEB_EVENT_SET.has(channel)
 }
 
-/** What the backend may forward to browser clients: deny by default, project settingsChanged. */
+const LOCAL_PATH_LIKE = /^(?:[A-Za-z]:[\\/]|\\\\|\/\/|\/)/
+
+function looksLikeLocalPath(value: string | undefined): boolean {
+  return Boolean(value && LOCAL_PATH_LIKE.test(value))
+}
+
+/** Drops every local/UNC path string inside a job's model snapshot, keeping names and ids. */
+function webModelSnapshotView(value: unknown): unknown {
+  if (typeof value === 'string') return looksLikeLocalPath(value) ? undefined : value
+  if (Array.isArray(value)) {
+    const items = value.map(webModelSnapshotView).filter((item) => item !== undefined)
+    return items
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value)) {
+      if (['path', 'file', 'files', 'repo', 'model', 'ditFile', 'textEncoderFile', 'vaeFile'].includes(key) && typeof item === 'string') continue
+      const cleaned = webModelSnapshotView(item)
+      if (cleaned !== undefined) out[key] = cleaned
+    }
+    return out
+  }
+  return value
+}
+
+/** A model entry without local disk paths: the web page only needs ids, names and install state. */
+export function webModelEntryView(model: ModelEntry): ModelEntry {
+  const { localPath: _localPath, ...rest } = model
+  if (looksLikeLocalPath(rest.repo)) {
+    const { repo: _repo, ...withoutRepo } = rest
+    return withoutRepo as ModelEntry
+  }
+  return rest as ModelEntry
+}
+
+export function webModelsView(models: readonly ModelEntry[]): ModelEntry[]
+export function webModelsView(catalog: Catalog): Catalog
+export function webModelsView(input: Catalog | readonly ModelEntry[]): Catalog | ModelEntry[] {
+  if (Array.isArray(input)) return input.map(webModelEntryView)
+  const catalog = input as Catalog
+  return {
+    ...catalog,
+    models: catalog.models.map(webModelEntryView),
+    // Local/network LoRAs keep their path in repo; the web page filters them out instead of receiving a path.
+    adapters: catalog.adapters.filter((adapter) => !looksLikeLocalPath(adapter.repo)),
+  }
+}
+
+/** Only relative/bare control adapter names survive; registered or shared desktop paths never reach the web page. */
+export function webControlAdaptersView(adapters: readonly ControlAdapterEntry[]): ControlAdapterEntry[] {
+  return adapters.filter((adapter) => !looksLikeLocalPath(adapter.path))
+}
+
+function cleanParamPaths(params: JobParams): JobParams {
+  const next = { ...params } as JobParams & Record<string, unknown>
+  if (next.adapters) next.adapters = next.adapters.map((adapter) => ({ strength: adapter.strength }) as JobParams['adapters'][number])
+  if (next.initImage) next.initImage = { ...next.initImage, path: undefined as unknown as string }
+  if (next.mask) next.mask = { ...next.mask, path: undefined as unknown as string }
+  if (next.control) {
+    next.control = {
+      ...next.control,
+      adapter: undefined as unknown as string,
+      images: (next.control.images ?? []).map((image) => ({ ...image, path: undefined as unknown as string })),
+    }
+  }
+  if (next.references) {
+    const { paths: _paths, ...rest } = next.references
+    next.references = rest as JobParams['references']
+  }
+  if (next.visionReferences) {
+    const { paths: _paths, ...rest } = next.visionReferences
+    next.visionReferences = rest as JobParams['visionReferences']
+  }
+  return next
+}
+
+/**
+ * What the web page may see of a job: business state, progress, preview and output paths stay;
+ * desktop-only file paths (model snapshot, LoRA/control files, logs, trainer weights) are removed.
+ */
+export function webJobView(job: JobRecord): JobRecord {
+  const raw = job as JobRecord & Record<string, unknown>
+  const { modelSnapshot, logPath: _logPath, trainerWeights: _weights, controlModelPath: _controlModelPath, ...rest } = raw
+  const view = { ...rest } as JobRecord & Record<string, unknown>
+  if (modelSnapshot !== undefined) view.modelSnapshot = webModelSnapshotView(modelSnapshot)
+  if (view.params && typeof view.params === 'object') view.params = cleanParamPaths(view.params as JobParams)
+  return view as JobRecord
+}
+
+/** What the backend may forward to browser clients: deny by default, project settingsChanged and jobs. */
 export function webEventPayload(channel: string, payload: unknown): { forward: false } | { forward: true; payload: unknown } {
   if (!WEB_EVENT_SET.has(channel)) return { forward: false }
   if (channel === Events.settingsChanged && payload && typeof payload === 'object') {
     return { forward: true, payload: webSettingsView(payload as Settings) }
+  }
+  if (channel === Events.job && payload && typeof payload === 'object') {
+    const record = payload as Record<string, unknown>
+    if ('job' in record && record['job'] && typeof record['job'] === 'object') {
+      return { forward: true, payload: { ...record, job: webJobView(record['job'] as JobRecord) } }
+    }
+    if (typeof record['id'] === 'string') return { forward: true, payload: webJobView(payload as JobRecord) }
   }
   return { forward: true, payload }
 }

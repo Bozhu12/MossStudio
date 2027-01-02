@@ -3,7 +3,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { readFile } from 'node:fs/promises'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
-import { isWebBlockedApiRoute, WEB_CORS_ALLOW_HEADERS } from '@shared/webPolicy'
+import { isWebBlockedApiRoute, WEB_CORS_ALLOW_HEADERS, webJobView, webModelsView } from '@shared/webPolicy'
+import type { Catalog, JobRecord } from '@shared/types'
 
 interface ParentPort {
   on(event: 'message', listener: (event: { data?: unknown }) => void): void
@@ -225,7 +226,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       return
     }
     if (req.method === 'GET' && url.pathname === '/api/jobs') {
-      send(res, 200, await rpc('listJobs'))
+      send(res, 200, ((await rpc<JobRecord[]>('listJobs')) ?? []).map(webJobView))
       return
     }
     if (req.method === 'POST' && url.pathname === '/api/ws-ticket') {
@@ -238,7 +239,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     }
     if (req.method === 'GET' && url.pathname === '/api/studio/bootstrap') {
       const [projects, models, gallery] = await Promise.all([rpc('listProjects'), rpc('listModels'), rpc('listGallery', { limit: 12 })])
-      send(res, 200, { projects, instances: [], models, gallery })
+      send(res, 200, { projects, instances: [], models: models ? webModelsView(models as Catalog) : models, gallery })
       return
     }
     if (req.method === 'GET' && url.pathname === '/api/projects') {
@@ -261,7 +262,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       }
     }
     if (req.method === 'GET' && url.pathname === '/api/models') {
-      send(res, 200, await rpc('listModels'))
+      const catalog = await rpc<Catalog>('listModels')
+      send(res, 200, catalog ? webModelsView(catalog) : catalog)
       return
     }
     if (req.method === 'GET' && url.pathname === '/api/gallery') {
@@ -278,7 +280,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       return
     }
     if (req.method === 'GET' && url.pathname.startsWith('/api/jobs/')) {
-      send(res, 200, await rpc('getJob', { id: decodeURIComponent(url.pathname.slice('/api/jobs/'.length)) }))
+      const job = await rpc<JobRecord | null>('getJob', { id: decodeURIComponent(url.pathname.slice('/api/jobs/'.length)) })
+      send(res, 200, job ? webJobView(job) : job)
       return
     }
     // Pictures for a Studio project, sent as the raw request body (image/png, image/jpeg, image/webp).
@@ -301,12 +304,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
         typeof header !== 'string' ||
         !DESKTOP_KEY_FORMAT.test(header) ||
         !sameSecret(header, desktopKey)
-      send(res, 200, await rpc('startEngineJob', { input: await readBody(req), web }))
+      const started = await rpc<JobRecord>('startEngineJob', { input: await readBody(req), web })
+      send(res, 200, web && started ? webJobView(started) : started)
       return
     }
     if (req.method === 'POST' && url.pathname.endsWith('/cancel') && url.pathname.startsWith('/api/jobs/')) {
       const id = decodeURIComponent(url.pathname.slice('/api/jobs/'.length, -'/cancel'.length))
-      send(res, 200, await rpc('cancelJob', { id }))
+      const cancelled = await rpc<JobRecord | null>('cancelJob', { id })
+      send(res, 200, cancelled ? webJobView(cancelled) : cancelled)
       return
     }
     if (req.method === 'GET' && url.pathname === '/api/studio/picture') {

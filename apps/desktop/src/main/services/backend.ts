@@ -3,7 +3,7 @@ import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { app, utilityProcess, type UtilityProcess } from 'electron'
 import type { BackendInfo, WebAccessInfo } from '@shared/backend'
-import { webEventPayload } from '@shared/webPolicy'
+import { webEventPayload, webJobView, webModelsView } from '@shared/webPolicy'
 import { resolveSourcePolicy } from '../lib/localPath'
 import { onEmit } from '../lib/events'
 import { activeJobInputPaths, cancelJob, getJob, listJobs } from './supervisor'
@@ -42,7 +42,9 @@ function handleRpc(source: UtilityProcess, message: Record<string, unknown>): vo
       if (method === 'startEngineJob') {
         // LoRA ids are resolved and image inputs validated (paths, limits, engine support).
         const input = (params['input'] ?? params) as Record<string, unknown>
-        respond(await startRequestedEngineJob(input, { web: params['web'] === true }))
+        const web = params['web'] === true
+        const started = await startRequestedEngineJob(input, { web })
+        respond(web ? webJobView(started) : started)
       } else if (method === 'importImage') {
         // The LAN web UI uploads the picture's bytes (it has no local path).
         respond(await importImageBytes(String(params['projectId'] ?? ''), Buffer.from(String(params['base64'] ?? ''), 'base64')))
@@ -56,11 +58,13 @@ function handleRpc(source: UtilityProcess, message: Record<string, unknown>): vo
           ),
         )
       } else if (method === 'cancelJob') {
-        respond(await cancelJob(String(params['id'] ?? '')))
+        const cancelled = await cancelJob(String(params['id'] ?? ''))
+        respond(cancelled ? webJobView(cancelled) : cancelled)
       } else if (method === 'getJob') {
-        respond(await getJob(String(params['id'] ?? '')))
+        const job = await getJob(String(params['id'] ?? ''))
+        respond(job ? webJobView(job) : job)
       } else if (method === 'listJobs') {
-        respond(await listJobs())
+        respond((await listJobs()).map(webJobView))
       } else if (method === 'listProjects') {
         respond(listProjects())
       } else if (method === 'getProject') {
@@ -71,7 +75,7 @@ function handleRpc(source: UtilityProcess, message: Record<string, unknown>): vo
         deleteProject(String(params['id'] ?? ''))
         respond(true)
       } else if (method === 'listModels') {
-        respond(await getCatalog(getSettings(), false, resolveSourcePolicy(getSettings(), true)))
+        respond(webModelsView(await getCatalog(getSettings(), false, resolveSourcePolicy(getSettings(), true))))
       } else if (method === 'listGallery') {
         respond(await listGallery(getSettings(), params as never))
       } else if (method === 'galleryFile') {

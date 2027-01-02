@@ -1,10 +1,10 @@
 import { Events } from '@shared/channels'
 import { schemas } from '@shared/schemas'
 import type { ManagedHost } from '@shared/types'
-import { webSettingsPatch, webSettingsView } from '@shared/webPolicy'
+import { webControlAdaptersView, webSettingsPatch, webSettingsView } from '@shared/webPolicy'
 import { codedError } from '../lib/codedError'
 import { emit } from '../lib/events'
-import { resolveLocalPathStatus } from '../lib/localPath'
+import { DENY_SOURCE_POLICY, resolveLocalPathStatus } from '../lib/localPath'
 import { activeJobInputPaths } from './supervisor'
 import { pruneProjectMasks } from './studioAssets'
 import { getEngineFeatures } from './engineFeatures'
@@ -58,7 +58,7 @@ export async function webIpcInvoke(params: Record<string, unknown>): Promise<unk
     case 'hostsList':
       return listManagedHosts(getSettings()).map(webHostView)
     case 'controlAdaptersList':
-      return listControlAdapters()
+      return webControlAdaptersView(listControlAdapters(DENY_SOURCE_POLICY))
     case 'onboardingStatus':
       return getOnboardingStatus(getSettings(), input['hostId'] as string | undefined, { web: true })
     case 'mossInferDownloadState':
