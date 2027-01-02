@@ -816,7 +816,7 @@ export async function getCatalog(
     // A linked LoRA is there while its file is; a moved one stays listed so it can be removed.
     const fileStatus = local.file ? await resolveLocalPathStatus(local.file, policy) : null
     // Web never learns about a linked file its policy refused, not even through the repo fallback.
-    if (policy.web && local.file && fileStatus?.status !== 'ok') continue
+    if (policy.web && local.file && fileStatus?.status === 'unsafe') continue
     const installed = !local.file || (fileStatus?.status === 'ok' && (await fileSize(fileStatus.path)) > 0)
     adapters.push(localAdapterEntry(local, installed, fileStatus?.status === 'ok' ? fileStatus.path : undefined))
   }
