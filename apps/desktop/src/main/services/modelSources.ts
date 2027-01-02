@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { z } from 'zod'
-import { basename, extname, join } from 'node:path'
+import { basename, dirname, extname, join, resolve as resolvePath } from 'node:path'
 import type {
   AdapterEntry,
   ControlAdapterEntry,
@@ -582,8 +582,14 @@ export async function addModelSource(
     ...(picked || previous?.desktopAuthorized ? { desktopAuthorized: true } : {}),
   }
   if (id && !existing.some((entry) => entry.id === id)) throw new Error('找不到要更换的共享目录')
-  if (existing.some((entry) => entry.id !== id && modelPathKey(entry.path) === modelPathKey(actual))) {
+  const duplicate = existing.find((entry) => entry.id !== id && modelPathKey(entry.path) === modelPathKey(actual))
+  if (duplicate) {
     if (id) throw new Error('这个位置已经接入')
+    // Picking the same network folder again in the folder dialog re-authorizes the old record.
+    if (picked && duplicate.desktopAuthorized !== true) {
+      const modelSources = existing.map((entry) => (entry.id === duplicate.id ? { ...entry, desktopAuthorized: true } : entry))
+      return updateSettings({ modelSources })
+    }
     return getSettings()
   }
   const modelSources = id ? existing.map((entry) => (entry.id === id ? source : entry)) : [...existing, source]
@@ -591,6 +597,20 @@ export async function addModelSource(
   const current = getSettings().modelSources ?? []
   if (current !== existing && (current.length || existing.length)) throw new Error('共享目录已更新，请刷新后重试')
   return updateSettings({ modelSources })
+}
+
+/**
+ * A folder or file picked in the desktop folder dialog that lives on the network:
+ * persist the minimal desktop authorization for its folder so later scans, refreshes
+ * and job submission resolve it through the same source policy. Local paths do nothing.
+ */
+export async function authorizePickedNetworkPath(pickedPath: string): Promise<boolean> {
+  const actual = await realpath(pickedPath).catch(() => resolvePath(pickedPath))
+  if (!isNetworkPath(actual)) return false
+  const info = await stat(actual).catch(() => null)
+  const folder = info?.isDirectory() ? actual : dirname(actual)
+  await addModelSource(folder, 'custom', undefined, { picked: true })
+  return true
 }
 
 export function removeModelSource(id: string): Settings {

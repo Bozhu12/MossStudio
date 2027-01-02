@@ -177,10 +177,20 @@ describe('startRequestedEngineJob', () => {
     expect(startEngineJob).not.toHaveBeenCalled()
   })
 
+  it('defaults an omitted source to web policy and accepts an explicit desktop source', async () => {
+    resolveCanvasAdapters.mockClear()
+    await start.startRequestedEngineJob({ ...base, adapters: [] })
+    expect(resolveCanvasAdapters.mock.calls[0]?.[2]?.policy).toEqual({ web: true, allowNetwork: false, authorizedRoots: [] })
+    expect(startEngineJob.mock.calls[0]?.[0]).toMatchObject({ web: true })
+    await start.startRequestedEngineJob({ ...base, adapters: [] }, { web: false })
+    expect(resolveCanvasAdapters.mock.calls[1]?.[2]?.policy).toMatchObject({ web: false, allowNetwork: true })
+    expect(startEngineJob.mock.calls[1]?.[0]).toMatchObject({ web: false })
+  })
+
   it('starts a plain job without LoRAs without asking the engine anything', async () => {
     resolveCanvasAdapters.mockResolvedValue([])
     await start.startRequestedEngineJob({ ...base, adapters: [] })
-    expect(startEngineJob).toHaveBeenCalledWith({ ...base, adapters: [], web: false })
+    expect(startEngineJob).toHaveBeenCalledWith({ ...base, adapters: [], web: true })
     expect(getEngineFeatures).not.toHaveBeenCalled()
   })
 
@@ -190,7 +200,7 @@ describe('startRequestedEngineJob', () => {
       ...base,
       deviceUuid: 'GPU-a',
       adapters: [{ path: '/m/lora.safetensors', strength: 1 }],
-      web: false,
+      web: true,
     })
     expect(getEngineFeatures).toHaveBeenCalledWith({ deviceUuid: 'GPU-a', hostId: undefined })
   })

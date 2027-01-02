@@ -26,7 +26,7 @@ import { deleteCombination, listCombinations, saveCombination } from './modelCom
 import { inspectDiffusersFolder, relocateImportedModel, removeImportedModel } from './modelImports'
 import { getCatalog, installBundle, invalidateCatalog, linkAdapterFile, registerScannedModels } from './models'
 import { scanModelDirectory } from './modelScan'
-import { addModelSource, diffusersFolderProblem } from './modelSources'
+import { addModelSource, authorizePickedNetworkPath, diffusersFolderProblem } from './modelSources'
 import { installationKind, isTooBroadModelFolder } from './modelSourcePaths'
 import { getSettings } from './settings'
 
@@ -122,6 +122,7 @@ async function expand(input: string, picked: boolean, hooks: ImportHooks): Promi
   if (isNetworkPath(path) && !picked) return [row(input, { kind: 'unusable', problem: 'network' })]
   if (info.isFile()) {
     if (!isModelFileName(path)) return [row(path, { kind: 'unusable', problem: 'not-model', sizeBytes: info.size })]
+    if (picked && (await authorizePickedNetworkPath(path))) await hooks.onSourceAdded?.(getSettings())
     return [{ file: { path, name: basename(path), sizeBytes: info.size, state: 'checking' }, mtimeMs: info.mtimeMs, folder: false }]
   }
   if (!info.isDirectory()) return [row(path, { kind: 'unusable', problem: 'unreadable' })]
@@ -132,9 +133,8 @@ async function expand(input: string, picked: boolean, hooks: ImportHooks): Promi
     await hooks.onSourceAdded?.(settings)
     return [row(path, { kind: 'source', app })]
   }
-  const policy: SourcePolicy = picked
-    ? { web: false, allowNetwork: true, authorizedRoots: [path] }
-    : resolveSourcePolicy(getSettings(), false)
+  if (picked && (await authorizePickedNetworkPath(path))) await hooks.onSourceAdded?.(getSettings())
+  const policy: SourcePolicy = resolveSourcePolicy(getSettings(), false)
   const folder = await inspectDiffusersFolder(path, policy)
   if (folder)
     return [{ file: { path, name: basename(path), sizeBytes: folder.size, state: 'checking' }, mtimeMs: folder.mtimeMs, folder: true }]

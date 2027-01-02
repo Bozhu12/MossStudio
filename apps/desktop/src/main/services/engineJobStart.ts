@@ -44,11 +44,12 @@ function workerSampling(raw: Record<string, unknown>): Pick<JobSampling, 'sample
  * resolved to files, and image inputs are validated and canonicalized before
  * anything is queued.
  */
-export async function startRequestedEngineJob(raw: Record<string, unknown>, options: { web?: boolean } = {}): Promise<JobRecord> {
+export async function startRequestedEngineJob(raw: Record<string, unknown>, options?: { web?: boolean }): Promise<JobRecord> {
   // Clients below the feed's minimumVersion must update first (必须更新).
   assertGenerationAllowed()
   const settings = getSettings()
-  const web = options.web === true
+  // Fail closed: a caller that does not say where the request came from is treated as web.
+  const web = options?.web ?? true
   const policy = resolveSourcePolicy(settings, web)
   const hostId = text(raw['hostId'])
   const binding = raw['modelBinding'] as { bundleId?: unknown } | undefined

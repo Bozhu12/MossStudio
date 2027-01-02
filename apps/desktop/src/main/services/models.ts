@@ -155,18 +155,45 @@ async function containedSize(root: string, target: string, policy: SourcePolicy)
   return real === null ? -1 : fileSize(real)
 }
 
-async function readLocalAdapters(settings: Settings, policy: SourcePolicy = DENY_SOURCE_POLICY): Promise<LocalAdapterRecord[]> {
+export type AdapterIndexRead =
+  | { status: 'ok'; absent: boolean; records: LocalAdapterRecord[] }
+  | { status: 'denied'; reason: string }
+  | { status: 'failed'; error: string }
+
+function adapterIndexUnwritable(read: Exclude<AdapterIndexRead, { status: 'ok' }>): Error {
+  return codedError(
+    'E_ADAPTER_INDEX',
+    read.status === 'denied'
+      ? `LoRA 索引目录不在允许的位置（${read.reason}），已停止写入以免覆盖原有索引`
+      : `读取 LoRA 索引失败（${read.error}），已停止写入以免覆盖原有索引`,
+  )
+}
+
+/** Reads the local LoRA index without hiding why it could not be read: absent, denied, failed or a real list. */
+export async function readLocalAdapterIndex(
+  settings: Settings,
+  policy: SourcePolicy = DENY_SOURCE_POLICY,
+): Promise<AdapterIndexRead> {
+  const root = paths.adapters(settings.modelsRoot, settings.modelDirectories)
+  const rootStatus = await resolveLocalPathStatus(root, policy)
+  if (rootStatus.status === 'unsafe') return { status: 'denied', reason: 'unsafe' }
+  if (rootStatus.status === 'missing') return { status: 'ok', absent: true, records: [] }
+  const index = localAdapterFile(settings)
+  const status = await resolveLocalPathStatus(index, policy)
+  if (status.status === 'unsafe') return { status: 'denied', reason: 'unsafe' }
+  if (status.status === 'missing') return { status: 'ok', absent: true, records: [] }
+  if (!isInside(rootStatus.path, status.path)) return { status: 'denied', reason: 'outside-root' }
   try {
-    const index = localAdapterFile(settings)
-    const rootStatus = await resolveLocalPathStatus(paths.adapters(settings.modelsRoot, settings.modelDirectories), policy)
-    if (rootStatus.status !== 'ok') return []
-    const status = await resolveLocalPathStatus(index, policy)
-    if (status.status !== 'ok' || !isInside(rootStatus.path, status.path)) return []
     const raw = JSON.parse(await readFile(status.path, 'utf8')) as LocalAdapterIndex
-    return Array.isArray(raw.adapters) ? raw.adapters : []
-  } catch {
-    return []
+    return { status: 'ok', absent: false, records: Array.isArray(raw.adapters) ? raw.adapters : [] }
+  } catch (error) {
+    return { status: 'failed', error: error instanceof Error ? error.message : String(error) }
   }
+}
+
+async function readLocalAdapters(settings: Settings, policy: SourcePolicy = DENY_SOURCE_POLICY): Promise<LocalAdapterRecord[]> {
+  const read = await readLocalAdapterIndex(settings, policy)
+  return read.status === 'ok' ? read.records : []
 }
 
 export async function registerTrainedAdapter(
@@ -182,6 +209,9 @@ export async function registerTrainedAdapter(
   },
 ): Promise<AdapterEntry> {
   const id = input.id.replace(/[^A-Za-z0-9._-]/g, '-')
+  const indexRead = await readLocalAdapterIndex(settings, resolveSourcePolicy(settings, false))
+  if (indexRead.status !== 'ok') throw adapterIndexUnwritable(indexRead)
+  const existing = indexRead.records.filter((item) => item.id !== id)
   const destDir = join(paths.adapters(settings.modelsRoot, settings.modelDirectories), id)
   await mkdir(destDir, { recursive: true })
   const file = basename(input.sourcePath)
@@ -205,7 +235,6 @@ export async function registerTrainedAdapter(
     createdAt: new Date().toISOString(),
     origin,
   }
-  const existing = (await readLocalAdapters(settings, resolveSourcePolicy(settings, false))).filter((item) => item.id !== id)
   await writeFile(localAdapterFile(settings), JSON.stringify({ schema_version: 1, adapters: [...existing, record] }, null, 2), 'utf8')
   invalidateCatalog()
   return {
@@ -243,7 +272,9 @@ function localAdapterNotes(origin: LocalAdapterRecord['origin']): string {
 export async function linkAdapterFile(settings: Settings, input: { path: string; base?: string }): Promise<AdapterEntry> {
   const info = await stat(input.path)
   const id = `lora-${createHash('sha1').update(modelPathKey(input.path)).digest('hex').slice(0, 16)}`
-  const existing = await readLocalAdapters(settings, resolveSourcePolicy(settings, false))
+  const indexRead = await readLocalAdapterIndex(settings, resolveSourcePolicy(settings, false))
+  if (indexRead.status !== 'ok') throw adapterIndexUnwritable(indexRead)
+  const existing = indexRead.records
   const previous = existing.find((item) => item.id === id)
   const record: LocalAdapterRecord = {
     id,
@@ -784,6 +815,8 @@ export async function getCatalog(
   for (const local of await readLocalAdapters(settings, policy)) {
     // A linked LoRA is there while its file is; a moved one stays listed so it can be removed.
     const fileStatus = local.file ? await resolveLocalPathStatus(local.file, policy) : null
+    // Web never learns about a linked file its policy refused, not even through the repo fallback.
+    if (policy.web && local.file && fileStatus?.status !== 'ok') continue
     const installed = !local.file || (fileStatus?.status === 'ok' && (await fileSize(fileStatus.path)) > 0)
     adapters.push(localAdapterEntry(local, installed, fileStatus?.status === 'ok' ? fileStatus.path : undefined))
   }
@@ -1060,7 +1093,7 @@ async function runModelDownload(task: DownloadTask, entry: ModelEntry, settings:
       break
     }
   }
-  const missing = missingDownloadBytes(await fileStates(dir, selected))
+  const missing = missingDownloadBytes(await fileStates(dir, selected, resolveSourcePolicy(settings, false)))
   await assertFreeSpace(
     paths.roleRoot(entry.role, settings.modelsRoot, settings.modelDirectories),
     missing + (missing > 0 ? MODEL_DOWNLOAD_HEADROOM_BYTES : 0),
@@ -1474,6 +1507,12 @@ export async function deleteModel(kind: 'model' | 'adapter', id: string, setting
   if (installing.size > 0) throw new Error('有组件正在下载或校验，请先暂停并稍后重试')
   deleting.add(id)
   try {
+    let adapterRecords: LocalAdapterRecord[] | null = null
+    if (kind === 'adapter') {
+      const indexRead = await readLocalAdapterIndex(settings, resolveSourcePolicy(settings, false))
+      if (indexRead.status !== 'ok') throw adapterIndexUnwritable(indexRead)
+      adapterRecords = indexRead.records
+    }
     const catalog = await getCatalog(settings, false, resolveSourcePolicy(settings, false))
     const entry = kind === 'model' ? catalog.models.find((m) => m.id === id) : catalog.adapters.find((m) => m.id === id)
     if (!entry) return
@@ -1481,7 +1520,7 @@ export async function deleteModel(kind: 'model' | 'adapter', id: string, setting
       throw new Error('有任务正在运行，请结束任务后再删除模型文件')
     if (kind === 'adapter') {
       await rm(join(paths.adapters(settings.modelsRoot, settings.modelDirectories), id), { recursive: true, force: true })
-      const adapters = (await readLocalAdapters(settings, resolveSourcePolicy(settings, false))).filter((a) => a.id !== id)
+      const adapters = (adapterRecords ?? []).filter((a) => a.id !== id)
       await writeFile(localAdapterFile(settings), JSON.stringify({ schema_version: 1, adapters }, null, 2))
       invalidateCatalog()
       return
