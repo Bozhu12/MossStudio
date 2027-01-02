@@ -145,7 +145,8 @@ function webModelSnapshotView(value: unknown): unknown {
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {}
     for (const [key, item] of Object.entries(value)) {
-      if (['path', 'file', 'files', 'repo', 'model', 'ditFile', 'textEncoderFile', 'vaeFile'].includes(key) && typeof item === 'string') continue
+      if (['path', 'file', 'files', 'repo', 'model', 'ditFile', 'textEncoderFile', 'vaeFile'].includes(key) && typeof item === 'string')
+        continue
       const cleaned = webModelSnapshotView(item)
       if (cleaned !== undefined) out[key] = cleaned
     }
@@ -195,12 +196,8 @@ export function webMossInferDownloadView(state: MossInferDownloadState): MossInf
     ...(state.packages !== undefined ? { packages: state.packages } : {}),
     ...(state.step !== undefined ? { step: state.step } : {}),
     // Raw filesystem errors and free-text notes are replaced, never regex-scrubbed through.
-    ...(state.note !== undefined && state.note !== ''
-      ? { note: '引擎下载或安装进行中，请在桌面端查看详情' }
-      : {}),
-    ...(state.error !== undefined && state.error !== ''
-      ? { error: '引擎下载或安装未完成，请在桌面端查看详情' }
-      : {}),
+    ...(state.note !== undefined && state.note !== '' ? { note: '引擎下载或安装进行中，请在桌面端查看详情' } : {}),
+    ...(state.error !== undefined && state.error !== '' ? { error: '引擎下载或安装未完成，请在桌面端查看详情' } : {}),
     ...(state.failedPhase !== undefined ? { failedPhase: state.failedPhase } : {}),
     updatedAt: state.updatedAt,
   }
@@ -214,16 +211,12 @@ export function webEngineReadinessView(state: EngineReadiness): EngineReadiness 
   return {
     ...state,
     path: null,
-    ...(state.devices !== undefined
-      ? { devices: state.devices.map((device) => ({ ...device, path: null })) }
-      : {}),
+    ...(state.devices !== undefined ? { devices: state.devices.map((device) => ({ ...device, path: null })) } : {}),
     ...(state.lastAttempt !== undefined
       ? {
           lastAttempt: {
             ...state.lastAttempt,
-            ...(state.lastAttempt.error
-              ? { error: '引擎安装未完成，请在桌面端查看安装详情' }
-              : {}),
+            ...(state.lastAttempt.error ? { error: '引擎安装未完成，请在桌面端查看安装详情' } : {}),
           },
         }
       : {}),
@@ -251,7 +244,8 @@ export function webControlAdaptersView(adapters: readonly ControlAdapterEntry[])
 
 function cleanParamPaths(params: JobParams): JobParams {
   const next = { ...params } as JobParams & Record<string, unknown>
-  if (next.adapters) next.adapters = next.adapters.map((adapter) => ({ strength: adapter.strength }) as NonNullable<JobParams['adapters']>[number])
+  if (next.adapters)
+    next.adapters = next.adapters.map((adapter) => ({ strength: adapter.strength }) as NonNullable<JobParams['adapters']>[number])
   if (next.initImage) next.initImage = { ...next.initImage, path: undefined as unknown as string }
   if (next.mask) next.mask = { ...next.mask, path: undefined as unknown as string }
   if (next.control) {

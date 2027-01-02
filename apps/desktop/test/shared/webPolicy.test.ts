@@ -201,9 +201,7 @@ describe('web settings policy', () => {
     expect(catalogView.adapters[1]!.repo).toBe('Network LoRA')
     expect(catalogView.adapters[0]!.installed).toBe(true)
     expect(JSON.stringify(catalogView)).not.toMatch(/D:\\|\\\\nas/)
-    const models = webModelsView([
-      { id: 'm1', name: 'Base', provider: 'local', repo: 'org/repo', localPath: 'D:\\models\\base' } as never,
-    ])
+    const models = webModelsView([{ id: 'm1', name: 'Base', provider: 'local', repo: 'org/repo', localPath: 'D:\\models\\base' } as never])
     expect(models[0]).toMatchObject({ id: 'm1', name: 'Base' })
     expect(models[0]!.localPath).toBeUndefined()
     expect(JSON.stringify(models)).not.toContain('D:\\')
@@ -400,9 +398,7 @@ describe('web settings policy', () => {
     const state = {
       state: 'ready',
       path: 'D:\\engines\\mossinfer\\moss-server.exe',
-      devices: [
-        { deviceUuid: 'gpu-0', name: 'RTX 4060', packageId: 'cu13', path: 'D:\\engines\\mossinfer\\moss-server.exe' },
-      ],
+      devices: [{ deviceUuid: 'gpu-0', name: 'RTX 4060', packageId: 'cu13', path: 'D:\\engines\\mossinfer\\moss-server.exe' }],
       installing: { phase: 'downloading', percent: 42, version: 'v2.4.0' },
       lastAttempt: {
         at: '2026-01-01T00:00:00.000Z',
