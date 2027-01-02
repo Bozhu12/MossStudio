@@ -205,9 +205,7 @@ describe('studio/readiness deriveReadiness', () => {
       })
       // A bundle no longer in the catalog with no installed fallback also links 模型; with a fallback the dropdown is enough.
       const bare = catalog({ models: [] })
-      const [missing] = deriveReadiness(
-        input({ catalog: bare, bundle: { bundle: null, installed: false, unavailable: true } }),
-      ).blockers
+      const [missing] = deriveReadiness(input({ catalog: bare, bundle: { bundle: null, installed: false, unavailable: true } })).blockers
       expect(missing).toMatchObject({ id: 'model-missing', action: { to: '/models' } })
       const [fallback] = deriveReadiness(input({ bundle: { bundle: null, installed: false, unavailable: true } })).blockers
       expect(fallback).toMatchObject({ id: 'model-missing' })

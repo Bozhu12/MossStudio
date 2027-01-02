@@ -14,10 +14,9 @@ const settingsState = { gbcEnabled: true, gbcVersionId: 'v1' }
 vi.mock('@renderer/lib/api', () => ({ call, onEvent }))
 vi.mock('@renderer/lib/gbc', () => ({ useGbcState: () => ({ blocker: null }) }))
 vi.mock('@renderer/store', () => {
-  const useApp = Object.assign(
-    (select: (state: { settings: typeof settingsState }) => unknown) => select({ settings: settingsState }),
-    { getState: () => ({ settings: settingsState }) },
-  )
+  const useApp = Object.assign((select: (state: { settings: typeof settingsState }) => unknown) => select({ settings: settingsState }), {
+    getState: () => ({ settings: settingsState }),
+  })
   return { useApp }
 })
 vi.mock('@renderer/components/ui', () => ({ useToast: () => ({ push: toastPush }) }))
@@ -50,8 +49,13 @@ function deferred<T>() {
 async function mountAccess(initial: { sessionKey: number; copying: boolean; canvases: ReturnType<typeof canvas>[] }) {
   let current = { ...initial, canvasesRef: { current: initial.canvases } }
   const setCanvases = vi.fn((next: unknown) => {
-    const resolved = typeof next === 'function' ? (next as (prev: unknown[]) => unknown[])(current.canvasesRef.current) : (next as unknown[])
-    current = { ...current, canvases: resolved as ReturnType<typeof canvas>[], canvasesRef: { current: resolved as ReturnType<typeof canvas>[] } }
+    const resolved =
+      typeof next === 'function' ? (next as (prev: unknown[]) => unknown[])(current.canvasesRef.current) : (next as unknown[])
+    current = {
+      ...current,
+      canvases: resolved as ReturnType<typeof canvas>[],
+      canvasesRef: { current: resolved as ReturnType<typeof canvas>[] },
+    }
     return resolved
   })
   const updateCanvas = vi.fn()
@@ -121,7 +125,11 @@ describe('usePictureRegions session isolation', () => {
       if (channel === Ipc.gbcParse) return pending.promise
       return Promise.resolve(null)
     })
-    const harness = await mountAccess({ sessionKey: 1, copying: false, canvases: [canvas({ id: 'image-1', kind: 'image', imagePath: '/img/source.png' })] })
+    const harness = await mountAccess({
+      sessionKey: 1,
+      copying: false,
+      canvases: [canvas({ id: 'image-1', kind: 'image', imagePath: '/img/source.png' })],
+    })
     await act(async () => {
       harness.api().parse('image-1')
     })
@@ -147,7 +155,11 @@ describe('usePictureRegions session isolation', () => {
       if (channel === Ipc.gbcParse) return pending.promise
       return Promise.resolve(null)
     })
-    const harness = await mountAccess({ sessionKey: 1, copying: false, canvases: [canvas({ id: 'image-1', kind: 'image', imagePath: '/img/source.png' })] })
+    const harness = await mountAccess({
+      sessionKey: 1,
+      copying: false,
+      canvases: [canvas({ id: 'image-1', kind: 'image', imagePath: '/img/source.png' })],
+    })
     await act(async () => {
       harness.api().parse('image-1')
     })
@@ -170,7 +182,11 @@ describe('usePictureRegions session isolation', () => {
       if (channel === Ipc.gbcParse) return pending.promise
       return Promise.resolve(null)
     })
-    const harness = await mountAccess({ sessionKey: 1, copying: true, canvases: [canvas({ id: 'image-1', kind: 'image', imagePath: '/img/source.png' })] })
+    const harness = await mountAccess({
+      sessionKey: 1,
+      copying: true,
+      canvases: [canvas({ id: 'image-1', kind: 'image', imagePath: '/img/source.png' })],
+    })
     await act(async () => {
       harness.api().parse('image-1')
     })
@@ -189,7 +205,11 @@ describe('usePictureRegions session isolation', () => {
       if (channel === Ipc.gbcParse) return pending.promise
       return Promise.resolve(null)
     })
-    const harness = await mountAccess({ sessionKey: 1, copying: false, canvases: [canvas({ id: 'image-1', kind: 'image', imagePath: '/img/source.png' })] })
+    const harness = await mountAccess({
+      sessionKey: 1,
+      copying: false,
+      canvases: [canvas({ id: 'image-1', kind: 'image', imagePath: '/img/source.png' })],
+    })
     await act(async () => {
       harness.api().parse('image-1')
     })

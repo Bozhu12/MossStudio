@@ -93,7 +93,12 @@ async function mount(client: StudioClient): Promise<{ get: () => StudioProject; 
   const errors: string[] = []
   let current: StudioProject | null = null
   function Probe(): null {
-    current = useStudioProject({ jobs: NO_JOBS, onError: (message) => errors.push(message), onNotice: (message) => notices.push(message), client })
+    current = useStudioProject({
+      jobs: NO_JOBS,
+      onError: (message) => errors.push(message),
+      onNotice: (message) => notices.push(message),
+      client,
+    })
     return null
   }
   root = createRoot(document.createElement('div'))
@@ -279,9 +284,7 @@ describe('saveAsCopy with an unfinished run placeholder', () => {
     await act(async () => {
       get().setRunCanvases((previous) =>
         previous.map((item) =>
-          item.id === 'task-1'
-            ? { ...item, jobState: 'succeeded', outputs: [{ path: '/late.png' } as never] }
-            : item,
+          item.id === 'task-1' ? { ...item, jobState: 'succeeded', outputs: [{ path: '/late.png' } as never] } : item,
         ),
       )
     })

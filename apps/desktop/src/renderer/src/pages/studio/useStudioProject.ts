@@ -464,136 +464,138 @@ export function useStudioProject(options: {
     const sourceProjectId = projectIdRef.current
     const run = async (): Promise<ProjectDocument | null> => {
       try {
-      const sourceCanvases = canvasesRef.current
-      // Freeze which run cards were unfinished at send time: a card that finishes during the copy must not slip in.
-      const excluded = new Set(sourceCanvases.filter(isUnfinishedRun).map((canvas) => canvas.id))
-      const list = withoutUnfinishedRuns(sourceCanvases)
-      if (list.length === 0) return null
-      const wanted = selectedRef.current
-      const selected = list.some((canvas) => canvas.id === wanted) ? wanted : (list.find((canvas) => canvas.kind === 'layout')?.id ?? list[0]!.id)
-      const baseName = (projectNameRef.current.trim() || UNTITLED_PROJECT).slice(0, 190)
-      const name = `${baseName} 副本`
-      const copyFrom = projectIdRef.current
-      const sent = snapshotOf(name, list, selected)
-      const editsIncluded = edits.current
-      setSaving((count) => count + 1)
-      try {
-        const held = heldMasks(history.current)
-        const saved = await client.saveProject({
-          name,
-          canvases: list,
-          selectedCanvasId: selected ?? undefined,
-          seriesId: meta.current.seriesId,
-          page: meta.current.page,
-          ...(copyFrom ? { copyAssetsFrom: copyFrom } : {}),
-          ...(held.length ? { keepMasks: held } : {}),
-        })
-        // Another project was opened while the copy was being written: never adopt its result here,
-        // but the server did make the copy — refresh the list and say so once.
-        if (token.current !== sourceSession || projectIdRef.current !== sourceProjectId) {
-          void refreshProjects()
-          onNoticeRef.current?.(saved.name ? `副本「${saved.name}」已建在项目列表里` : '副本已建在项目列表里')
-          return null
-        }
-        const savedCanvases = dropRunCanvases(Array.isArray(saved.canvases) ? saved.canvases : list, excluded)
-        const savedSelected = saved.selectedCanvasId ?? selected
-        const liveName = projectNameRef.current.trim() || baseName
-        // Switching to the copy is a new project session: queued saves and runs from the original are dropped.
-        token.current += 1
-        setSessionKey(token.current)
-        setProjectId(saved.id)
-        // A rename made while the copy was being written stays; otherwise adopt the server's copy name.
-        setProjectName(liveName === baseName ? (saved.name ?? name) : liveName)
-        setSaveError(null)
-        knownUpdatedAt.current = saved.updatedAt ?? null
-        // Replace the local canvases with the server's remapped copy (background/image/mask paths);
-        // if the person edited while the copy was being written, keep those edits and remap every path
-        // that still points into the original project's assets folder.
-        const editedDuringSave = liveSnapshot() !== sent
-        const savedById = new Map(savedCanvases.map((canvas) => [canvas.id, canvas]))
-        const sentById = new Map(list.map((canvas) => [canvas.id, canvas]))
-        const splitAssetRoot = (path: string | undefined): { root: string; rest: string } | null => {
-          if (!path) return null
-          const index = Math.max(path.lastIndexOf('/assets/'), path.lastIndexOf('\\assets\\'))
-          if (index < 0) return null
-          return { root: path.slice(0, index + '/assets'.length), rest: path.slice(index + '/assets'.length) }
-        }
-        const assetRoots = new Map<string, string>()
-        for (const sentCanvas of list) {
-          const savedCanvas = savedById.get(sentCanvas.id)
-          if (!savedCanvas) continue
-          const pairs: Array<[string | undefined, string | undefined]> = [
-            [sentCanvas.backgroundPath, savedCanvas.backgroundPath],
-            [sentCanvas.imagePath, savedCanvas.imagePath],
-            [sentCanvas.inputs?.mask?.path, savedCanvas.inputs?.mask?.path],
-          ]
-          for (const [from, to] of pairs) {
-            const sourceRoot = splitAssetRoot(from)
-            const targetRoot = splitAssetRoot(to)
-            if (sourceRoot && targetRoot && sourceRoot.root !== targetRoot.root) assetRoots.set(sourceRoot.root, targetRoot.root)
-          }
-        }
-        const remapAssetPath = (path: string | undefined): string | undefined => {
-          if (!path) return path
-          for (const [from, to] of assetRoots) {
-            if (path.startsWith(from + '/') || path.startsWith(from + '\\')) return to + path.slice(from.length)
-          }
-          return path
-        }
-        setCanvases((previous) => {
-          if (!editedDuringSave) return savedCanvases
-          const kept = dropRunCanvases(previous, excluded)
-          let changed = kept.length !== previous.length || kept.some((canvas, index) => canvas !== previous[index])
-          const next = kept.map((canvas) => {
-            const sentCanvas = sentById.get(canvas.id)
-            const savedCanvas = savedById.get(canvas.id)
-            let updated = canvas
-            const mappedImage = remapAssetPath(updated.imagePath)
-            if (mappedImage !== updated.imagePath) updated = { ...updated, imagePath: mappedImage }
-            const mappedBackground = remapAssetPath(updated.backgroundPath)
-            if (mappedBackground !== updated.backgroundPath) updated = { ...updated, backgroundPath: mappedBackground }
-            const mappedMask = remapAssetPath(updated.inputs?.mask?.path)
-            if (mappedMask !== updated.inputs?.mask?.path && mappedMask && updated.inputs)
-              updated = { ...updated, inputs: { ...updated.inputs, mask: { path: mappedMask } } }
-            if (sentCanvas && savedCanvas) {
-              if (
-                updated.backgroundPath === sentCanvas.backgroundPath &&
-                savedCanvas.backgroundPath !== undefined &&
-                savedCanvas.backgroundPath !== updated.backgroundPath
-              )
-                updated = { ...updated, backgroundPath: savedCanvas.backgroundPath }
-              if (
-                updated.imagePath === sentCanvas.imagePath &&
-                savedCanvas.imagePath !== undefined &&
-                savedCanvas.imagePath !== updated.imagePath
-              )
-                updated = { ...updated, imagePath: savedCanvas.imagePath }
-              const sentMask = sentCanvas.inputs?.mask?.path
-              const savedMask = savedCanvas.inputs?.mask?.path
-              if (updated.inputs?.mask?.path === sentMask && savedMask && savedMask !== updated.inputs?.mask?.path)
-                updated = { ...updated, inputs: { ...updated.inputs, mask: { path: savedMask } } }
-            }
-            if (updated !== canvas) changed = true
-            return updated
+        const sourceCanvases = canvasesRef.current
+        // Freeze which run cards were unfinished at send time: a card that finishes during the copy must not slip in.
+        const excluded = new Set(sourceCanvases.filter(isUnfinishedRun).map((canvas) => canvas.id))
+        const list = withoutUnfinishedRuns(sourceCanvases)
+        if (list.length === 0) return null
+        const wanted = selectedRef.current
+        const selected = list.some((canvas) => canvas.id === wanted)
+          ? wanted
+          : (list.find((canvas) => canvas.kind === 'layout')?.id ?? list[0]!.id)
+        const baseName = (projectNameRef.current.trim() || UNTITLED_PROJECT).slice(0, 190)
+        const name = `${baseName} 副本`
+        const copyFrom = projectIdRef.current
+        const sent = snapshotOf(name, list, selected)
+        const editsIncluded = edits.current
+        setSaving((count) => count + 1)
+        try {
+          const held = heldMasks(history.current)
+          const saved = await client.saveProject({
+            name,
+            canvases: list,
+            selectedCanvasId: selected ?? undefined,
+            seriesId: meta.current.seriesId,
+            page: meta.current.page,
+            ...(copyFrom ? { copyAssetsFrom: copyFrom } : {}),
+            ...(held.length ? { keepMasks: held } : {}),
           })
-          return changed ? next : previous
-        })
-        // Old undo steps reference the original project's asset paths; drop them so a redo cannot revive those paths.
-        history.current = createHistory()
-        gesture.current = null
-        reshape()
-        lastSaved.current = snapshotOf(saved.name ?? name, savedCanvases, savedSelected ?? null)
-        savedEdits.current = Math.max(savedEdits.current, editsIncluded)
-        void refreshProjects()
-        return saved
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        setSaveError(message)
-        onErrorRef.current(`另存为副本没有成功：${message}`)
-        return null
-      } finally {
-        setSaving((count) => count - 1)
-      }
+          // Another project was opened while the copy was being written: never adopt its result here,
+          // but the server did make the copy — refresh the list and say so once.
+          if (token.current !== sourceSession || projectIdRef.current !== sourceProjectId) {
+            void refreshProjects()
+            onNoticeRef.current?.(saved.name ? `副本「${saved.name}」已建在项目列表里` : '副本已建在项目列表里')
+            return null
+          }
+          const savedCanvases = dropRunCanvases(Array.isArray(saved.canvases) ? saved.canvases : list, excluded)
+          const savedSelected = saved.selectedCanvasId ?? selected
+          const liveName = projectNameRef.current.trim() || baseName
+          // Switching to the copy is a new project session: queued saves and runs from the original are dropped.
+          token.current += 1
+          setSessionKey(token.current)
+          setProjectId(saved.id)
+          // A rename made while the copy was being written stays; otherwise adopt the server's copy name.
+          setProjectName(liveName === baseName ? (saved.name ?? name) : liveName)
+          setSaveError(null)
+          knownUpdatedAt.current = saved.updatedAt ?? null
+          // Replace the local canvases with the server's remapped copy (background/image/mask paths);
+          // if the person edited while the copy was being written, keep those edits and remap every path
+          // that still points into the original project's assets folder.
+          const editedDuringSave = liveSnapshot() !== sent
+          const savedById = new Map(savedCanvases.map((canvas) => [canvas.id, canvas]))
+          const sentById = new Map(list.map((canvas) => [canvas.id, canvas]))
+          const splitAssetRoot = (path: string | undefined): { root: string; rest: string } | null => {
+            if (!path) return null
+            const index = Math.max(path.lastIndexOf('/assets/'), path.lastIndexOf('\\assets\\'))
+            if (index < 0) return null
+            return { root: path.slice(0, index + '/assets'.length), rest: path.slice(index + '/assets'.length) }
+          }
+          const assetRoots = new Map<string, string>()
+          for (const sentCanvas of list) {
+            const savedCanvas = savedById.get(sentCanvas.id)
+            if (!savedCanvas) continue
+            const pairs: Array<[string | undefined, string | undefined]> = [
+              [sentCanvas.backgroundPath, savedCanvas.backgroundPath],
+              [sentCanvas.imagePath, savedCanvas.imagePath],
+              [sentCanvas.inputs?.mask?.path, savedCanvas.inputs?.mask?.path],
+            ]
+            for (const [from, to] of pairs) {
+              const sourceRoot = splitAssetRoot(from)
+              const targetRoot = splitAssetRoot(to)
+              if (sourceRoot && targetRoot && sourceRoot.root !== targetRoot.root) assetRoots.set(sourceRoot.root, targetRoot.root)
+            }
+          }
+          const remapAssetPath = (path: string | undefined): string | undefined => {
+            if (!path) return path
+            for (const [from, to] of assetRoots) {
+              if (path.startsWith(from + '/') || path.startsWith(from + '\\')) return to + path.slice(from.length)
+            }
+            return path
+          }
+          setCanvases((previous) => {
+            if (!editedDuringSave) return savedCanvases
+            const kept = dropRunCanvases(previous, excluded)
+            let changed = kept.length !== previous.length || kept.some((canvas, index) => canvas !== previous[index])
+            const next = kept.map((canvas) => {
+              const sentCanvas = sentById.get(canvas.id)
+              const savedCanvas = savedById.get(canvas.id)
+              let updated = canvas
+              const mappedImage = remapAssetPath(updated.imagePath)
+              if (mappedImage !== updated.imagePath) updated = { ...updated, imagePath: mappedImage }
+              const mappedBackground = remapAssetPath(updated.backgroundPath)
+              if (mappedBackground !== updated.backgroundPath) updated = { ...updated, backgroundPath: mappedBackground }
+              const mappedMask = remapAssetPath(updated.inputs?.mask?.path)
+              if (mappedMask !== updated.inputs?.mask?.path && mappedMask && updated.inputs)
+                updated = { ...updated, inputs: { ...updated.inputs, mask: { path: mappedMask } } }
+              if (sentCanvas && savedCanvas) {
+                if (
+                  updated.backgroundPath === sentCanvas.backgroundPath &&
+                  savedCanvas.backgroundPath !== undefined &&
+                  savedCanvas.backgroundPath !== updated.backgroundPath
+                )
+                  updated = { ...updated, backgroundPath: savedCanvas.backgroundPath }
+                if (
+                  updated.imagePath === sentCanvas.imagePath &&
+                  savedCanvas.imagePath !== undefined &&
+                  savedCanvas.imagePath !== updated.imagePath
+                )
+                  updated = { ...updated, imagePath: savedCanvas.imagePath }
+                const sentMask = sentCanvas.inputs?.mask?.path
+                const savedMask = savedCanvas.inputs?.mask?.path
+                if (updated.inputs?.mask?.path === sentMask && savedMask && savedMask !== updated.inputs?.mask?.path)
+                  updated = { ...updated, inputs: { ...updated.inputs, mask: { path: savedMask } } }
+              }
+              if (updated !== canvas) changed = true
+              return updated
+            })
+            return changed ? next : previous
+          })
+          // Old undo steps reference the original project's asset paths; drop them so a redo cannot revive those paths.
+          history.current = createHistory()
+          gesture.current = null
+          reshape()
+          lastSaved.current = snapshotOf(saved.name ?? name, savedCanvases, savedSelected ?? null)
+          savedEdits.current = Math.max(savedEdits.current, editsIncluded)
+          void refreshProjects()
+          return saved
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          setSaveError(message)
+          onErrorRef.current(`另存为副本没有成功：${message}`)
+          return null
+        } finally {
+          setSaving((count) => count - 1)
+        }
       } finally {
         copying.current = 0
         setCopyingState(false)

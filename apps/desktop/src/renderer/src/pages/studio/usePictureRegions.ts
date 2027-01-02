@@ -114,9 +114,7 @@ export function usePictureRegions(
     const sessionRef = project.sessionRef
     const startedToken = sessionRef?.current
     const staleSession = (): boolean =>
-      sessionRef && startedToken !== undefined
-        ? sessionRef.current !== startedToken
-        : accessRef.current.sessionKey !== startedSession
+      sessionRef && startedToken !== undefined ? sessionRef.current !== startedToken : accessRef.current.sessionKey !== startedSession
     const made = regionsCanvasFrom(project.canvasesRef.current, sourceId, { fallback: options.latestSettings() })
     if (!made) return
     const canvasId = made.created.id
