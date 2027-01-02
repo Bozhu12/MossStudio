@@ -119,45 +119,20 @@ function looksLikeLocalPath(value: string | undefined): boolean {
   return LOCAL_PATH_LIKE.test(value)
 }
 
-/** A path-shaped substring inside free text: drive/UNC, file URL, POSIX home/mount/system paths (spaces included). */
-const PATH_TEXT_TOKEN =
-  /(?:file:\/\/[^\r\n'"，。；;、（）()【】[\]]+|(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\r\n'"，。；;、（）()【】[\]]+|\\\\[^\r\n'"，。；;、（）()【】[\]]+|\/\/[^\r\n'"，。；;、（）()【】[\]]+|~\/[^\r\n'"，。；;、（）()【】[\]]+|(?<![\w])\/(?:Users|home|mnt|media|run|Volumes|var|opt|private|tmp|data|srv|root)(?:\/[^\r\n'"，。；;、（）()【】[\]]*)?)/gi
-
-/** Legitimate network URLs must survive path scrubbing untouched. */
-const URL_TEXT_TOKEN = /(?:https?|wss?):\/\/[^\s'"“”‘’，。；;、（）()【】[\]]+/gi
-
-/** Removes local/UNC path fragments from a free-text note without touching http(s)/ws(s) links. */
-export function stripPathLikeText(text: string): string {
-  const urls: string[] = []
-  const protectedText = text.replace(URL_TEXT_TOKEN, (url) => {
-    const token = `@@WEBURL${urls.length}@@`
-    urls.push(url)
-    return token
-  })
-  let cleaned = protectedText
-    .replace(PATH_TEXT_TOKEN, '')
-    .replace(/\s+([，。；、])/g, '$1')
-    .replace(/\s{2,}/g, ' ')
-    .trim()
-  for (let index = 0; index < urls.length; index += 1) cleaned = cleaned.replace(`@@WEBURL${index}@@`, urls[index]!)
-  return cleaned === text ? text : cleaned
-}
-
 function safeMissingFile(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   if (!value.includes('\\') && !value.includes('/')) return value
   return value.split(/[\\/]/).filter(Boolean).pop() ?? value
 }
 
-/** Notes shown to the web page: fixed local-file copy when the entry uses a local path, otherwise path-free text. */
+/** Local entries never send their free-text notes: a fixed clean message replaces it; public HF notes stay. */
 function webModelNotes(model: ModelEntry): string | undefined {
   if (model.notes === undefined) return undefined
-  if (model.localPath !== undefined) {
+  if (model.provider === 'local' || model.localPath !== undefined) {
     const folder = model.tags.includes('local-folder') || model.notes.includes('文件夹')
     return folder ? '使用电脑上的本地文件夹，不复制、不移动。' : '使用电脑上的本地文件，不复制、不移动。'
   }
-  const cleaned = stripPathLikeText(model.notes)
-  return cleaned ? cleaned : undefined
+  return model.notes
 }
 
 /** Drops every local/UNC path string inside a job's model snapshot, keeping names and ids. */
@@ -195,16 +170,12 @@ export function webModelEntryView(model: ModelEntry): ModelEntry {
   return view as unknown as ModelEntry
 }
 
-/** A LoRA entry without its local file path in repo and with path-free notes; it stays listed and selectable by id. */
+/** A local LoRA entry drops its free-text notes and path-form repo; it stays listed and selectable by id. */
 export function webAdapterEntryView(adapter: AdapterEntry): AdapterEntry {
-  const repo = looksLikeLocalPath(adapter.repo) ? adapter.name || adapter.id : adapter.repo
-  const notes = adapter.notes === undefined ? undefined : stripPathLikeText(adapter.notes)
-  const nextNotes = notes === undefined || notes === '' ? undefined : notes
-  if (repo === adapter.repo && nextNotes === adapter.notes) return adapter
-  const view = { ...adapter, repo }
-  if (nextNotes === undefined) delete view.notes
-  else view.notes = nextNotes
-  return view
+  const local = adapter.provider === 'local' || looksLikeLocalPath(adapter.repo)
+  if (!local) return adapter
+  const { notes: _notes, ...rest } = adapter
+  return { ...rest, repo: looksLikeLocalPath(adapter.repo) ? adapter.name || adapter.id : adapter.repo }
 }
 
 /** Only non-path engine install progress fields reach the browser; serverPath and free-text paths never do. */
@@ -223,14 +194,9 @@ export function webMossInferDownloadView(state: MossInferDownloadState): MossInf
     ...(state.architecture !== undefined ? { architecture: state.architecture } : {}),
     ...(state.packages !== undefined ? { packages: state.packages } : {}),
     ...(state.step !== undefined ? { step: state.step } : {}),
-    // Raw filesystem errors (EACCES/ENOENT, custom engine folders) are replaced, never regex-scrubbed through.
+    // Raw filesystem errors and free-text notes are replaced, never regex-scrubbed through.
     ...(state.note !== undefined && state.note !== ''
-      ? {
-          note:
-            stripPathLikeText(state.note) === state.note
-              ? state.note
-              : '引擎下载或安装进行中，请在桌面端查看详情',
-        }
+      ? { note: '引擎下载或安装进行中，请在桌面端查看详情' }
       : {}),
     ...(state.error !== undefined && state.error !== ''
       ? { error: '引擎下载或安装未完成，请在桌面端查看详情' }

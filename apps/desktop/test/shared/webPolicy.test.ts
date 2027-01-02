@@ -5,7 +5,6 @@ import {
   WEB_CORS_ALLOW_HEADERS,
   isWebBlockedApiRoute,
   isWebEventChannel,
-  stripPathLikeText,
   webControlAdaptersView,
   webEngineReadinessView,
   webEventPayload,
@@ -273,54 +272,128 @@ describe('web settings policy', () => {
     expect(text).not.toContain('/home/me')
   })
 
-  it('scrubs path-like adapter notes while keeping id, name and repo display fallback', () => {
+  it('omits free-text notes for local LoRAs entirely and keeps public HF notes', () => {
+    const samples = [
+      '训练输出：/work/alice/My SSD/model.safetensors',
+      '训练输出：/storage/alice/model.safetensors',
+      'LoRA /media/alice/SSD/Work/custom.safetensors',
+      'C:\\Users\\Jane Doe\\Private\\x.safetensors',
+    ]
     const catalogView = webModelsView({
       updatedAt: '',
       source: 'builtin',
       bundles: [],
       models: [],
       adapters: [
-        {
-          id: 'lora-own',
-          name: 'Own LoRA',
+        ...samples.map((notes, index) => ({
+          id: `lora-local-${index}`,
+          name: `Local LoRA ${index}`,
           provider: 'local',
-          repo: 'D:\\loras\\own.safetensors',
+          repo: 'D:\\loras\\local.safetensors',
           revision: 'local',
           kind: 'lora',
           license: 'local',
-          files: ['own.safetensors'],
+          files: ['lora-weight'],
+          sizeBytes: 1,
+          tags: ['local-file'],
+          notes,
+          installed: true,
+          installedBytes: 1,
+        })),
+        {
+          id: 'lora-hf',
+          name: 'HF LoRA',
+          provider: 'hf',
+          repo: 'org/lora',
+          revision: 'main',
+          kind: 'lora',
+          license: 'apache-2.0',
+          files: ['adapter-weight'],
           sizeBytes: 1,
           tags: [],
-          notes: '训练输出在 D:\\train\\out\\own.safetensors',
+          notes: 'Official repository notes',
           installed: true,
           installedBytes: 1,
         },
       ],
     } as Catalog)
-    expect(catalogView.adapters[0]).toMatchObject({ id: 'lora-own', name: 'Own LoRA', repo: 'Own LoRA' })
-    expect(JSON.stringify(catalogView)).not.toMatch(/D:\\/)
-    expect(catalogView.adapters[0]!.notes).not.toContain('own.safetensors')
+    const locals = catalogView.adapters.filter((item) => item.provider === 'local')
+    expect(locals.map((item) => item.id)).toEqual(['lora-local-0', 'lora-local-1', 'lora-local-2', 'lora-local-3'])
+    for (const item of locals) {
+      expect('notes' in item).toBe(false)
+      expect(item).toMatchObject({
+        name: expect.stringContaining('Local LoRA'),
+        provider: 'local',
+        installed: true,
+        tags: ['local-file'],
+        repo: expect.stringContaining('Local LoRA'),
+      })
+    }
+    const text = JSON.stringify(catalogView)
+    expect(text).not.toContain('alice')
+    expect(text).not.toContain('/work/')
+    expect(text).not.toContain('/storage/')
+    expect(text).not.toContain('Doe')
+    expect(text).not.toContain('safetensors')
+    const hf = catalogView.adapters.find((item) => item.id === 'lora-hf')!
+    expect(hf.notes).toBe('Official repository notes')
+    expect(hf.repo).toBe('org/lora')
   })
 
-  it('scrubs linux mount paths and paths with spaces without touching http(s) links', () => {
-    expect(stripPathLikeText("EACCES: permission denied, mkdir '/media/alice/SSD/engines/downloads'")).not.toMatch(
-      /\/media|alice|engines/i,
-    )
-    expect(stripPathLikeText('LoRA /run/media/alice/Work/custom.safetensors')).not.toMatch(/run\/media|alice|custom/i)
-    expect(stripPathLikeText('模型 /data/models/my.safetensors')).not.toMatch(/data\/models|my\.safetensors/i)
-    expect(stripPathLikeText('C:\\Users\\Jane Doe\\Private\\x.safetensors')).not.toContain('Doe')
-    expect(stripPathLikeText('C:\\Users\\Jane Doe\\Private\\x.safetensors，不复制、不移动。')).toBe('，不复制、不移动。')
-    expect(stripPathLikeText('使用电脑上的文件 C:\\Users\\Jane Doe\\Private\\x.safetensors，不复制、不移动。')).toBe(
-      '使用电脑上的文件，不复制、不移动。',
-    )
-    expect(stripPathLikeText('https://example.org/abc')).toBe('https://example.org/abc')
-    expect(stripPathLikeText('见 https://example.org/abc，下载 D:\\models\\x.safetensors')).toBe(
-      '见 https://example.org/abc，下载',
-    )
-    expect(stripPathLikeText('file:///C:/x/y')).toBe('')
-    expect(stripPathLikeText('file://nas/share/x')).toBe('')
-    expect(stripPathLikeText('/home/me/work')).toBe('')
-    expect(stripPathLikeText('和/或')).toBe('和/或')
+  it('never forwards free-text notes of local models (fixed copy instead) and keeps public HF notes', () => {
+    const samples = [
+      '训练输出：/work/alice/My SSD/model.safetensors',
+      '训练输出：/storage/alice/model.safetensors',
+      'LoRA /media/alice/SSD/Work/custom.safetensors',
+      'C:\\Users\\Jane Doe\\Private\\x.safetensors',
+    ]
+    const models = samples.map((notes, index) => ({
+      id: `local-model-${index}`,
+      name: `Local Model ${index}`,
+      provider: 'local',
+      repo: 'D:\\models\\local',
+      revision: 'local',
+      role: 'full',
+      precision: '',
+      sizeBytes: 1,
+      license: 'local',
+      tags: ['local-file'],
+      notes,
+      localPath: '/work/alice/My SSD/model.safetensors',
+      installed: true,
+      installedBytes: 1,
+    }))
+    const view = webModelsView([
+      ...models,
+      {
+        id: 'hf-model',
+        name: 'HF Model',
+        provider: 'hf',
+        repo: 'org/hf-model',
+        revision: 'main',
+        role: 'dit',
+        precision: 'bf16',
+        sizeBytes: 1,
+        license: 'apache-2.0',
+        tags: [],
+        notes: 'Public repository notes',
+        installed: true,
+        installedBytes: 1,
+      },
+    ] as never)
+    for (const item of view.filter((model) => model.provider === 'local')) {
+      expect(item.notes).toBe('使用电脑上的本地文件，不复制、不移动。')
+      expect(item.localPath).toBeUndefined()
+      expect(item.repo).toBeUndefined()
+      expect(item).toMatchObject({ installed: true, tags: ['local-file'] })
+    }
+    const text = JSON.stringify(view)
+    expect(text).not.toContain('alice')
+    expect(text).not.toContain('/work/')
+    expect(text).not.toContain('/storage/')
+    expect(text).not.toContain('Doe')
+    expect(text).not.toContain('safetensors')
+    expect(view.find((model) => model.id === 'hf-model')!.notes).toBe('Public repository notes')
   })
 
   it('projects engine readiness without engine binary paths or raw install errors', () => {
