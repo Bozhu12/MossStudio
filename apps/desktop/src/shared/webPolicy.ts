@@ -121,10 +121,10 @@ function looksLikeLocalPath(value: string | undefined): boolean {
 
 /** A path-shaped substring inside free text: drive/UNC, file URL, POSIX home/mount/system paths (spaces included). */
 const PATH_TEXT_TOKEN =
-  /(?:file:\/\/[^\r\n'"，。；;、（）()【】\[\]]+|(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\r\n'"，。；;、（）()【】\[\]]+|\\\\[^\r\n'"，。；;、（）()【】\[\]]+|\/\/[^\r\n'"，。；;、（）()【】\[\]]+|~\/[^\r\n'"，。；;、（）()【】\[\]]+|(?<![\w])\/(?:Users|home|mnt|media|run|Volumes|var|opt|private|tmp|data|srv|root)(?:\/[^\r\n'"，。；;、（）()【】\[\]]*)?)/gi
+  /(?:file:\/\/[^\r\n'"，。；;、（）()【】[\]]+|(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\r\n'"，。；;、（）()【】[\]]+|\\\\[^\r\n'"，。；;、（）()【】[\]]+|\/\/[^\r\n'"，。；;、（）()【】[\]]+|~\/[^\r\n'"，。；;、（）()【】[\]]+|(?<![\w])\/(?:Users|home|mnt|media|run|Volumes|var|opt|private|tmp|data|srv|root)(?:\/[^\r\n'"，。；;、（）()【】[\]]*)?)/gi
 
 /** Legitimate network URLs must survive path scrubbing untouched. */
-const URL_TEXT_TOKEN = /(?:https?|wss?):\/\/[^\s'"“”‘’，。；;、（）()【】\[\]]+/gi
+const URL_TEXT_TOKEN = /(?:https?|wss?):\/\/[^\s'"“”‘’，。；;、（）()【】[\]]+/gi
 
 /** Removes local/UNC path fragments from a free-text note without touching http(s)/ws(s) links. */
 export function stripPathLikeText(text: string): string {
