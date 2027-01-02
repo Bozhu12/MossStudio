@@ -8,9 +8,12 @@
 import { describe, expect, it } from 'vitest'
 import type { Page } from 'playwright-core'
 import type { CanvasInputs, EngineFeatures, JobParams, JobSampling } from '@shared/types'
+import { controlAdapterFixture } from '../../test/mocks/backend/fixtures'
 import { settle, useApp, type E2eApp } from '../support/app'
 
 const ENGINE_JOBS = 'http:POST /api/engine-jobs'
+/** The fixture's registered id; the desktop/Web UI submits this id, never the adapter file path. */
+const CONTROL_ADAPTER_ID = controlAdapterFixture().id
 
 type JobBody = JobParams & { canvasId: string; projectId: string }
 
@@ -164,7 +167,7 @@ describe('studio inputs', () => {
     await generate(page).click()
     const [job] = await submitted(page, 1)
     expect(job!.control).toEqual({
-      adapter: '/fixture/models/control/moss-control-union.safetensors',
+      adapter: CONTROL_ADAPTER_ID,
       images: [{ kind: 'depth', path: '/fixture/projects/project-1/assets/cat.png', strength: 0.5, start: 0, end: 1 }],
     })
   })
