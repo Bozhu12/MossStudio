@@ -29,6 +29,7 @@ import {
   type SourcePolicy,
 } from '../lib/localPath'
 import { getLastNetwork } from './network'
+import { getSettings } from './settings'
 import { app } from 'electron'
 import { catalogProblems, entriesForApp } from '@shared/modelCatalog'
 import { catalogOverrideDir } from '../lib/content'
@@ -505,7 +506,7 @@ async function findInstall(
 export async function getCatalog(
   settings: Settings,
   force = false,
-  policy: SourcePolicy = resolveSourcePolicy(settings, false),
+  policy: SourcePolicy = DENY_SOURCE_POLICY,
 ): Promise<Catalog> {
   const key = JSON.stringify([paths.models(settings.modelsRoot), settings.modelDirectories, policy.web, policy.authorizedRoots])
   if (catalogCache && catalogRoot === key && !force) return catalogCache
@@ -961,12 +962,13 @@ export async function modelSpace(settings: Settings, ids: string[], timeoutMs = 
 }
 
 async function measureModelSpace(settings: Settings, ids: string[]): Promise<ModelSpaceDisk[]> {
-  const catalog = await getCatalog(settings)
+  const policy = resolveSourcePolicy(settings, false)
+  const catalog = await getCatalog(settings, false, policy)
   const disks = new Map<string, ModelSpaceDisk>()
   for (const id of ids) {
     const entry = catalog.models.find((model) => model.id === id)
     if (!entry || entry.installed || entry.localPath) continue
-    const missing = await modelMissingBytes(settings, entry)
+    const missing = await modelMissingBytes(settings, entry, policy)
     if (missing <= 0) continue
     const root = paths.roleRoot(entry.role, settings.modelsRoot, settings.modelDirectories)
     const followsModels = root === paths.roleRoot(entry.role, settings.modelsRoot)
@@ -1261,7 +1263,7 @@ async function beginDownload(kind: 'model' | 'adapter', entry: ModelEntry | Adap
 }
 
 export async function startDownload(kind: 'model' | 'adapter', id: string, settings: Settings): Promise<DownloadTask> {
-  const catalog = await getCatalog(settings)
+  const catalog = await getCatalog(settings, false, resolveSourcePolicy(settings, false))
   const entry = kind === 'model' ? catalog.models.find((m) => m.id === id) : catalog.adapters.find((m) => m.id === id)
   if (!entry) throw new Error('目录中没有该条目')
   if (entry.provider === 'local') throw new Error('本地导入文件不能作为远程下载任务')
@@ -1270,12 +1272,12 @@ export async function startDownload(kind: 'model' | 'adapter', id: string, setti
 
 /** Read-only discovery: never writes into the folder the user picked. */
 export async function scanModels(directory: string): Promise<ScanResult> {
-  return scanModelDirectory(directory)
+  return scanModelDirectory(directory, { policy: resolveSourcePolicy(getSettings(), false) })
 }
 
 /** Register the files the user selected from a scan; no hashing, no copying. */
 export async function registerScannedModels(settings: Settings, items: ScannedRegistration[]): Promise<RegisterScanResult> {
-  const result = await registerImportedScan(importedModelsIndex(settings), items)
+  const result = await registerImportedScan(importedModelsIndex(settings), items, resolveSourcePolicy(settings, false))
   invalidateCatalog()
   return result
 }
@@ -1309,7 +1311,7 @@ export async function cleanupEmptyModelDirs(settings: Settings): Promise<string[
   return removed
 }
 export async function installBundle(id: string, settings: Settings): Promise<DownloadTask[]> {
-  const catalog = await getCatalog(settings, true)
+  const catalog = await getCatalog(settings, true, resolveSourcePolicy(settings, false))
   const bundle = catalog.bundles.find((b) => b.id === id)
   if (!bundle) throw new Error('模型组合不存在')
   const ids = [...Object.values(bundle.components), bundle.support]
@@ -1472,7 +1474,7 @@ export async function deleteModel(kind: 'model' | 'adapter', id: string, setting
   if (installing.size > 0) throw new Error('有组件正在下载或校验，请先暂停并稍后重试')
   deleting.add(id)
   try {
-    const catalog = await getCatalog(settings)
+    const catalog = await getCatalog(settings, false, resolveSourcePolicy(settings, false))
     const entry = kind === 'model' ? catalog.models.find((m) => m.id === id) : catalog.adapters.find((m) => m.id === id)
     if (!entry) return
     if ((await listJobs()).some((job) => ['starting', 'running', 'canceling'].includes(job.state)))

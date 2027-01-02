@@ -288,11 +288,15 @@ export interface RegisterScanResult {
  * ComfyUI folder is only read, and the record points at the original file.
  * Re-registering the same path updates its role/size instead of adding a row.
  */
-export function registerScannedModels(indexFile: string, items: ScannedRegistration[]): Promise<RegisterScanResult> {
-  return inTurn(() => register(indexFile, items))
+export function registerScannedModels(
+  indexFile: string,
+  items: ScannedRegistration[],
+  policy: SourcePolicy = DENY_SOURCE_POLICY,
+): Promise<RegisterScanResult> {
+  return inTurn(() => register(indexFile, items, policy))
 }
 
-async function register(indexFile: string, items: ScannedRegistration[]): Promise<RegisterScanResult> {
+async function register(indexFile: string, items: ScannedRegistration[], policy: SourcePolicy): Promise<RegisterScanResult> {
   const models = await readImportedModels(indexFile)
   const byPath = new Map(models.map((model) => [model.path.toLowerCase(), model]))
   const result: RegisterScanResult = { added: 0, updated: 0, missing: [], ids: [] }
@@ -312,7 +316,7 @@ async function register(indexFile: string, items: ScannedRegistration[]): Promis
     let mtimeMs: number
     let name = item.name
     if (layout === 'diffusers-folder') {
-      const folder = await inspectDiffusersFolder(path)
+      const folder = await inspectDiffusersFolder(path, policy)
       if (!folder) {
         result.missing.push(item.path)
         result.ids.push(null)

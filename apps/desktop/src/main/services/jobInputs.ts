@@ -55,7 +55,7 @@ async function readableByEngine(path: string): Promise<boolean> {
   }
 }
 
-async function checkImage(path: string, label: string, roots: string[]): Promise<string> {
+async function checkImage(path: string, label: string, roots: () => Promise<string[]>): Promise<string> {
   const name = basename(path)
   const status = await resolveLocalPathStatus(path)
   if (status.status === 'unsafe') {
@@ -69,7 +69,7 @@ async function checkImage(path: string, label: string, roots: string[]): Promise
       () => false,
     )
   if (!real || !file) throw codedError('E_INPUT_PATH', `${label}「${name}」找不到了，请重新选择图片`)
-  if (!roots.some((root) => isInside(root, real))) {
+  if (!(await roots()).some((root) => isInside(root, real))) {
     throw codedError('E_INPUT_PATH', `${label}「${name}」不在项目素材或作品库中，请先把它导入到画板`)
   }
   if (!(await readableByEngine(real))) {
@@ -130,7 +130,8 @@ export async function validateJobInputs(source: Record<string, unknown>, context
   if (adapterStatus?.status === 'unsafe') {
     throw codedError('E_INPUT_PATH', `控制适配器「${basename(inputs.control!.adapter)}」不能是网络位置或指向网络的链接，请重新选择`)
   }
-  const roots = await canonicalRoots(context.imageRoots)
+  let canonical: Promise<string[]> | null = null
+  const roots = (): Promise<string[]> => (canonical ??= canonicalRoots(context.imageRoots))
   const out: JobInputs = { ...inputs }
   if (inputs.initImage) out.initImage = { ...inputs.initImage, path: await checkImage(inputs.initImage.path, '起始图', roots) }
   if (inputs.mask) out.mask = { path: await checkImage(inputs.mask.path, '遮罩', roots) }

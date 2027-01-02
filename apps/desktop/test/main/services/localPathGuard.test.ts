@@ -208,7 +208,7 @@ describe('local path guard before filesystem access', () => {
       { initImage: { path: network, strength: 0.5 } },
       { imageRoots: [network], controlAdapters: [] },
     ).catch((error: unknown) => error as { code?: string; message?: string })
-    expect(strict).toMatchObject({ code: 'E_INPUT', message: expect.stringContaining('网络位置') })
+    expect(strict).toMatchObject({ code: 'E_INPUT_PATH', message: expect.stringContaining('网络位置') })
 
     const features = {
       preview: false,
@@ -270,7 +270,7 @@ describe('local path guard before filesystem access', () => {
           weights: [
             {
               file: { path: filePath, name: 'model.safetensors', size: 10, mtimeMs: 123, layout: 'comfyui-single-file' },
-              inspection: { role: 'dit', precision: 'bf16' },
+              inspection: { role: 'full', precision: 'bf16' },
               sourceIds: ['net'],
             },
           ],
@@ -279,8 +279,25 @@ describe('local path guard before filesystem access', () => {
     )
     await restoreModelSources(settings)
     const id = SHARED_MODEL_PREFIX + createHash('sha256').update(modelPathKey(filePath)).digest('hex').slice(0, 24)
-    expect(await resolveSharedWeight(id, resolveSourcePolicy(settings, false))).toBe(filePath)
+    const desktopPolicy = resolveSourcePolicy(settings, false)
+    // No policy passed at all is fail-closed, and the default web flag denies network.
+    expect(resolveSourcePolicy(settings)).toEqual({ web: true, allowNetwork: false, authorizedRoots: [] })
+    expect(await resolveSharedWeight(id)).toBeNull()
+    expect(await resolveSharedWeight(id, desktopPolicy)).toBe(filePath)
     expect(await resolveSharedWeight(id, resolveSourcePolicy(settings, true))).toBeNull()
+
+    const { getCatalog } = await import('@main/services/models')
+    const { prepareModelSource } = await import('@main/services/modelBundles')
+    const sharedBinding = { bundleId: id, dit: id, textEncoder: id, vae: id }
+    // Default getCatalog/prepareModelSource deny the network model; explicit desktop policy accepts it.
+    expect((await getCatalog(settings)).models.some((model) => model.id === id)).toBe(false)
+    expect((await getCatalog(settings, false, desktopPolicy)).models.some((model) => model.id === id)).toBe(true)
+    await expect(prepareModelSource(sharedBinding, settings)).rejects.toThrow('模型组合不存在')
+    expect(await prepareModelSource(sharedBinding, settings, desktopPolicy)).toEqual({
+      model: filePath,
+      bundle: expect.objectContaining({ id }),
+      directFolder: true,
+    })
   })
 
   it('still resolves a normal local file to its canonical path', async () => {

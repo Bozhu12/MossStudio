@@ -321,7 +321,7 @@ async function scanSources(settings: Settings, generation: number, changed: bool
       try {
         let scan = scans.get(root)
         if (!scan) {
-          scan = await scanModelDirectory(root, { shared: { exclude } })
+          scan = await scanModelDirectory(root, { shared: { exclude }, policy })
           scans.set(root, scan)
         }
         const role = resolved.roles.get(root)

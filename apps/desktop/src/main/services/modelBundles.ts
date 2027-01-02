@@ -28,7 +28,7 @@ const ROLES = [
 export async function validateBinding(
   binding: ModelBinding,
   settings: Settings,
-  policy: SourcePolicy = resolveSourcePolicy(settings, false),
+  policy: SourcePolicy = DENY_SOURCE_POLICY,
 ): Promise<ModelBundle> {
   const catalog = await getCatalog(settings, false, policy)
   const bundle = catalog.bundles.find((b) => b.id === binding.bundleId)
@@ -85,7 +85,7 @@ const SLOT_ROLES = [
 export async function prepareModelSource(
   binding: ModelBinding,
   settings: Settings,
-  policy: SourcePolicy = resolveSourcePolicy(settings, false),
+  policy: SourcePolicy = DENY_SOURCE_POLICY,
 ): Promise<PreparedModelSource> {
   const catalog = await getCatalog(settings, false, policy)
   const bundle = catalog.bundles.find((b) => b.id === binding.bundleId)
@@ -130,7 +130,7 @@ export async function prepareModelSource(
 export async function prepareModelBundle(
   binding: ModelBinding,
   settings: Settings,
-  policy: SourcePolicy = resolveSourcePolicy(settings, false),
+  policy: SourcePolicy = DENY_SOURCE_POLICY,
 ): Promise<string> {
   const bundle = await validateBinding(binding, settings, policy)
   return materializeBundle(binding.bundleId, [binding.dit, binding.textEncoder, binding.vae, bundle.support], settings, policy)
@@ -157,7 +157,7 @@ async function materializeBundle(
 export async function plannedBundleFolder(
   binding: ModelBinding,
   settings: Settings,
-  policy: SourcePolicy = resolveSourcePolicy(settings, false),
+  policy: SourcePolicy = DENY_SOURCE_POLICY,
 ): Promise<string> {
   const bundle = await validateBinding(binding, settings, policy)
   return (await bundleFolder(binding.bundleId, [binding.dit, binding.textEncoder, binding.vae, bundle.support], settings, false, policy))
