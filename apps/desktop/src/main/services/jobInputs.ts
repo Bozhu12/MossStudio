@@ -55,9 +55,9 @@ async function readableByEngine(path: string): Promise<boolean> {
   }
 }
 
-async function checkImage(path: string, label: string, roots: () => Promise<string[]>): Promise<string> {
+async function checkImage(path: string, label: string, roots: () => Promise<string[]>, policy: SourcePolicy): Promise<string> {
   const name = basename(path)
-  const status = await resolveLocalPathStatus(path)
+  const status = await resolveLocalPathStatus(path, policy)
   if (status.status === 'unsafe') {
     throw codedError('E_INPUT_PATH', `${label}「${name}」不能是网络位置或指向网络的链接，请重新选择图片`)
   }
@@ -175,8 +175,8 @@ export async function validateJobInputs(source: Record<string, unknown>, context
   let canonical: Promise<string[]> | null = null
   const roots = (): Promise<string[]> => (canonical ??= canonicalRoots(context.imageRoots))
   const out: JobInputs = { ...inputs }
-  if (inputs.initImage) out.initImage = { ...inputs.initImage, path: await checkImage(inputs.initImage.path, '起始图', roots) }
-  if (inputs.mask) out.mask = { path: await checkImage(inputs.mask.path, '遮罩', roots) }
+  if (inputs.initImage) out.initImage = { ...inputs.initImage, path: await checkImage(inputs.initImage.path, '起始图', roots, policy) }
+  if (inputs.mask) out.mask = { path: await checkImage(inputs.mask.path, '遮罩', roots, policy) }
   if (inputs.control) {
     if (!adapterPath || !adapterEntry) {
       throw codedError(
@@ -191,18 +191,18 @@ export async function validateJobInputs(source: Record<string, unknown>, context
     }
     const images = []
     for (const image of inputs.control.images)
-      images.push({ ...image, path: await checkImage(image.path, `控制图（${image.kind}）`, roots) })
+      images.push({ ...image, path: await checkImage(image.path, `控制图（${image.kind}）`, roots, policy) })
     out.control = { ...inputs.control, adapter: adapterPath, images }
   }
   if (inputs.references) {
     const paths = []
-    for (const [index, path] of inputs.references.paths.entries()) paths.push(await checkImage(path, `参考图 ${index + 1}`, roots))
+    for (const [index, path] of inputs.references.paths.entries()) paths.push(await checkImage(path, `参考图 ${index + 1}`, roots, policy))
     out.references = { ...inputs.references, paths }
   }
   if (inputs.visionReferences) {
     const paths = []
     for (const [index, path] of inputs.visionReferences.paths.entries())
-      paths.push(await checkImage(path, `人物参考图 ${index + 1}`, roots))
+      paths.push(await checkImage(path, `人物参考图 ${index + 1}`, roots, policy))
     out.visionReferences = { ...inputs.visionReferences, paths }
   }
   return Object.fromEntries(Object.entries(out).filter(([, value]) => value !== undefined)) as JobInputs
