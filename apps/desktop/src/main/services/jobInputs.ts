@@ -4,7 +4,7 @@ import { CLI_ENGINE_LABEL, cliSamplingAccepted } from '@shared/cliEngine'
 import { jobInputsSchema } from '@shared/schemas'
 import type { ControlAdapterEntry, EngineFeatures, JobParams } from '@shared/types'
 import { codedError } from '../lib/codedError'
-import { DENY_SOURCE_POLICY, resolveLocalPath, resolveLocalPathStatus, type SourcePolicy } from '../lib/localPath'
+import { DENY_SOURCE_POLICY, isNetworkPath, resolveLocalPath, resolveLocalPathStatus, type SourcePolicy } from '../lib/localPath'
 import { isInside } from '../lib/paths'
 
 /**
@@ -59,7 +59,7 @@ async function checkImage(path: string, label: string, roots: () => Promise<stri
   const name = basename(path)
   const status = await resolveLocalPathStatus(path)
   if (status.status === 'unsafe') {
-    throw codedError('E_INPUT', `${label}「${name}」不能是网络位置或指向网络的链接，请重新选择图片`)
+    throw codedError('E_INPUT_PATH', `${label}「${name}」不能是网络位置或指向网络的链接，请重新选择图片`)
   }
   const real = status.status === 'ok' ? status.path : null
   let file = false
@@ -120,6 +120,16 @@ export async function validateJobInputs(source: Record<string, unknown>, context
   const parsed = jobInputsSchema.safeParse(pickJobInputs(source))
   if (!parsed.success) throw codedError('E_INPUT', parsed.error.issues[0]?.message ?? '生成参数不正确')
   const inputs = parsed.data as JobInputs
+  // A picture path written as a network place is refused as bad input before any roots are read.
+  const picturePaths = [
+    inputs.initImage?.path,
+    inputs.mask?.path,
+    ...(inputs.references?.paths ?? []),
+    ...(inputs.visionReferences?.paths ?? []),
+    ...(inputs.control?.images ?? []).map((image) => image.path),
+  ]
+  if (picturePaths.some((path) => typeof path === 'string' && isNetworkPath(path)))
+    throw codedError('E_INPUT', '图片路径不能是网络位置')
   // Control adapters are local files; an SSH host cannot read them, whatever its hello says (or failed to say).
   if (context.remote && inputs.control) {
     throw unsupported('在其他电脑上运行时暂不支持控制图，请移除控制图或改回这台电脑')
