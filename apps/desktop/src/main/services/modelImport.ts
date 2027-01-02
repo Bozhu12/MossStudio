@@ -26,7 +26,7 @@ import { deleteCombination, listCombinations, saveCombination } from './modelCom
 import { inspectDiffusersFolder, relocateImportedModel, removeImportedModel } from './modelImports'
 import { getCatalog, installBundle, invalidateCatalog, linkAdapterFile, registerScannedModels } from './models'
 import { scanModelDirectory } from './modelScan'
-import { addModelSource, authorizePickedNetworkPath, diffusersFolderProblem } from './modelSources'
+import { addModelSource, authorizePickedNetworkPath, diffusersFolderProblem, refreshModelSources } from './modelSources'
 import { installationKind, isTooBroadModelFolder } from './modelSourcePaths'
 import { getSettings } from './settings'
 
@@ -418,6 +418,12 @@ export async function relocateBundle(
     if (!lost) continue
     const path = await pick(`重新找到「${model?.name ?? SLOT_LABEL[slot]}」`, model?.localPath ? dirname(model.localPath) : undefined)
     if (!path) break
+    // The picker also allows a network place: persist the desktop authorization before inspecting/registering it.
+    if (await authorizePickedNetworkPath(path)) {
+      const authorized = getSettings()
+      emit(Events.settingsChanged, authorized)
+      await refreshModelSources(authorized, true)
+    }
     const recognition = await inspectOne(server, path)
     const role = SLOT_ROLE[slot] as 'dit' | 'text_encoder' | 'vae'
     if (recognition.kind !== role) {

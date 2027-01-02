@@ -300,6 +300,53 @@ describe('local path guard before filesystem access', () => {
     })
   })
 
+  it('resolves a control adapter by id for web payloads and ignores any forged path override', async () => {
+    const { validateJobInputs } = await import('@main/services/jobInputs')
+    const ctl = join(temp(), 'ctl.safetensors')
+    await writeFile(ctl, 'x')
+    const entry = {
+      id: 'control-abc',
+      name: 'Depth Ctl',
+      path: ctl,
+      sizeBytes: 1,
+      controlKinds: ['depth'],
+      addedAt: '2026-01-01T00:00:00.000Z',
+    }
+    const features = {
+      preview: false,
+      imageInput: false,
+      control: true,
+      references: false,
+      hires: false,
+      samplers: false,
+      lora: false,
+      values: {},
+    }
+    const resolved = await validateJobInputs(
+      { control: { adapter: entry.id, path: '//attacker/share/evil.safetensors', images: [] } },
+      { imageRoots: [temp()], controlAdapters: [entry], features },
+    )
+    expect(resolved.control?.adapter).toBe(ctl)
+    expect(JSON.stringify(resolved)).not.toContain('attacker')
+    const byPath = await validateJobInputs(
+      { control: { adapter: ctl, images: [] } },
+      { imageRoots: [temp()], controlAdapters: [entry], features },
+    )
+    expect(byPath.control?.adapter).toBe(ctl)
+    await expect(
+      validateJobInputs(
+        { control: { adapter: 'unknown-adapter-id', images: [] } },
+        { imageRoots: [temp()], controlAdapters: [entry], features },
+      ),
+    ).rejects.toMatchObject({ code: 'E_INPUT_PATH', message: expect.stringContaining('没有登记') })
+    await expect(
+      validateJobInputs(
+        { control: { adapter: ['', '', 'attacker', 'share', 'evil.safetensors'].join('/'), images: [] } },
+        { imageRoots: [temp()], controlAdapters: [entry], features },
+      ),
+    ).rejects.toMatchObject({ code: 'E_INPUT_PATH', message: expect.stringContaining('网络位置') })
+  })
+
   it('still resolves a normal local file to its canonical path', async () => {
     const { resolveLocalPath } = await import('@main/lib/localPath')
     const file = join(temp(), 'local.png')

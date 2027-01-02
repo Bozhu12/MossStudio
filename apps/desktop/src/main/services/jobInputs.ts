@@ -136,9 +136,41 @@ export async function validateJobInputs(source: Record<string, unknown>, context
   }
   if (context.features) checkFeatures(inputs, context.features, Boolean(context.remote))
   const policy = context.policy ?? DENY_SOURCE_POLICY
-  const adapterStatus = inputs.control ? await resolveLocalPathStatus(inputs.control.adapter, policy) : null
-  if (adapterStatus?.status === 'unsafe') {
-    throw codedError('E_INPUT_PATH', `控制适配器「${basename(inputs.control!.adapter)}」不能是网络位置或指向网络的链接，请重新选择`)
+  const controlRef = inputs.control?.adapter ?? ''
+  // Web clients only receive adapter ids (no paths): resolve the id to its registered entry here.
+  const byId = inputs.control ? context.controlAdapters.find((entry) => entry.id === controlRef) : undefined
+  let adapterEntry: ControlAdapterEntry | undefined
+  let adapterPath: string | null = null
+  if (inputs.control) {
+    if (byId) {
+      const status = await resolveLocalPathStatus(byId.path, policy)
+      if (status.status === 'unsafe') {
+        throw codedError('E_INPUT_PATH', `控制适配器「${byId.name}」不能是网络位置或指向网络的链接，请重新选择`)
+      }
+      if (status.status === 'ok') {
+        adapterEntry = byId
+        adapterPath = status.path
+      }
+    } else {
+      // Legacy desktop payloads still name the registered file by path; only a registered file is accepted.
+      const status = await resolveLocalPathStatus(controlRef, policy)
+      if (status.status === 'unsafe') {
+        throw codedError('E_INPUT_PATH', `控制适配器「${basename(controlRef)}」不能是网络位置或指向网络的链接，请重新选择`)
+      }
+      if (status.status === 'ok') {
+        const registered = await Promise.all(
+          context.controlAdapters.map(async (entry) => ({
+            entry,
+            real: await resolveLocalPath(entry.path, policy),
+          })),
+        )
+        const matched = registered.find((item) => item.real !== null && item.real === status.path)
+        if (matched) {
+          adapterEntry = matched.entry
+          adapterPath = status.path
+        }
+      }
+    }
   }
   let canonical: Promise<string[]> | null = null
   const roots = (): Promise<string[]> => (canonical ??= canonicalRoots(context.imageRoots))
@@ -146,20 +178,15 @@ export async function validateJobInputs(source: Record<string, unknown>, context
   if (inputs.initImage) out.initImage = { ...inputs.initImage, path: await checkImage(inputs.initImage.path, '起始图', roots) }
   if (inputs.mask) out.mask = { path: await checkImage(inputs.mask.path, '遮罩', roots) }
   if (inputs.control) {
-    const adapterPath = adapterStatus?.status === 'ok' ? adapterStatus.path : null
-    const registered = await Promise.all(
-      context.controlAdapters.map(async (entry) => ({
-        entry,
-        real: await resolveLocalPath(entry.path, policy),
-      })),
-    )
-    const adapter = registered.find((item) => item.real !== null && item.real === adapterPath)?.entry
-    if (!adapterPath || !adapter) {
-      throw codedError('E_INPUT_PATH', `控制适配器「${basename(inputs.control.adapter)}」没有登记或已被移动，请到模型页重新添加`)
+    if (!adapterPath || !adapterEntry) {
+      throw codedError(
+        'E_INPUT_PATH',
+        `控制适配器「${byId?.name ?? basename(controlRef)}」没有登记或已被移动，请到模型页重新添加`,
+      )
     }
     for (const image of inputs.control.images) {
-      if (adapter.controlKinds.length && !adapter.controlKinds.includes(image.kind)) {
-        throw codedError('E_INPUT', `「${adapter.name}」不支持「${image.kind}」控制，可用：${adapter.controlKinds.join('、')}`)
+      if (adapterEntry.controlKinds.length && !adapterEntry.controlKinds.includes(image.kind)) {
+        throw codedError('E_INPUT', `「${adapterEntry.name}」不支持「${image.kind}」控制，可用：${adapterEntry.controlKinds.join('、')}`)
       }
     }
     const images = []

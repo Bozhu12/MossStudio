@@ -4,11 +4,18 @@ import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTempDataRoot } from '@test/helpers/tempDir'
 
+const fsHooks = vi.hoisted(() => ({ holdRm: null as null | (() => Promise<void>) }))
+
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   const isShare = (target: string): boolean => target.replace(/\\/g, '/').toLowerCase().startsWith('//attacker')
   return {
     ...actual,
+    rm: vi.fn(async (...args: Parameters<typeof actual.rm>) => {
+      const hold = fsHooks.holdRm
+      if (hold) await hold()
+      return actual.rm(...args)
+    }),
     realpath: vi.fn((...args: Parameters<typeof actual.realpath>) => {
       const target = String(args[0])
       if (isShare(target)) return Promise.resolve(target)
@@ -49,6 +56,7 @@ async function load() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  fsHooks.holdRm = null
 })
 
 describe('legacy desktop network sources and picked-folder authorization', () => {
@@ -190,5 +198,92 @@ describe('local adapter index read/write policy', () => {
     expect(desktop.adapters.find((item) => item.id === 'linked-net')).toMatchObject({ installed: false })
     const web = await models.getCatalog(loaded, true, localPath.resolveSourcePolicy(loaded, true))
     expect(web.adapters.some((item) => item.id === 'linked-net')).toBe(false)
+  })
+
+  it('treats a structurally invalid index (non-array adapters) as failed and refuses to overwrite it', async () => {
+    await writeSettingsJson({ modelSources: [] })
+    const { settings, models } = await load()
+    const loaded = settings.getSettings()
+    const adaptersDir = join(dataRoot(), 'models', 'adapters')
+    await mkdir(adaptersDir, { recursive: true })
+    const index = join(adaptersDir, 'index.json')
+    const broken = JSON.stringify({ schema_version: 1, adapters: { bad: true } })
+    await writeFile(index, broken, 'utf8')
+    expect(await models.readLocalAdapterIndex(loaded)).toMatchObject({ status: 'failed' })
+    const source = join(dataRoot(), 'lora.safetensors')
+    await writeFile(source, 'x')
+    await expect(models.linkAdapterFile(loaded, { path: source })).rejects.toMatchObject({ code: 'E_ADAPTER_INDEX' })
+    await expect(
+      models.registerTrainedAdapter(loaded, { id: 't3', name: 'T3', sourcePath: source }),
+    ).rejects.toMatchObject({ code: 'E_ADAPTER_INDEX' })
+    expect(await readFile(index, 'utf8')).toBe(broken)
+  })
+
+  it('keeps a LoRA linked while a delete is in flight (shared index lock re-reads inside the lock)', async () => {
+    await writeSettingsJson({ modelSources: [] })
+    const { settings, localPath, models } = await load()
+    const loaded = settings.getSettings()
+    const adaptersDir = join(dataRoot(), 'models', 'adapters')
+    await mkdir(join(adaptersDir, 'a'), { recursive: true })
+    await writeFile(join(adaptersDir, 'a', 'a.safetensors'), 'a')
+    const index = join(adaptersDir, 'index.json')
+    await writeFile(
+      index,
+      JSON.stringify({
+        schema_version: 1,
+        adapters: [
+          {
+            id: 'a',
+            name: 'A',
+            path: join(adaptersDir, 'a'),
+            kind: 'lora',
+            license: 'local',
+            files: ['a.safetensors'],
+            sizeBytes: 1,
+            createdAt: '2026-01-01T00:00:00.000Z',
+            origin: 'trained',
+          },
+        ],
+      }),
+      'utf8',
+    )
+    const loraB = join(dataRoot(), 'b.safetensors')
+    await writeFile(loraB, 'b')
+    let release!: () => void
+    fsHooks.holdRm = () => new Promise<void>((resolve) => (release = resolve))
+    const deleting = models.deleteModel('adapter', 'a', loaded)
+    // Wait until the delete entered its locked rm.
+    for (let i = 0; i < 60 && !release; i += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(typeof release).toBe('function')
+    const linking = models.linkAdapterFile(loaded, { path: loraB })
+    release()
+    const [, linked] = await Promise.all([deleting, linking])
+    const read = await models.readLocalAdapterIndex(loaded, localPath.resolveSourcePolicy(loaded, false))
+    expect(read.status).toBe('ok')
+    if (read.status === 'ok') {
+      const ids = read.records.map((item) => item.id)
+      expect(ids).toContain(linked.id)
+      expect(ids).not.toContain('a')
+    }
+  })
+
+  it('serialises two concurrent linkAdapterFile writes so neither record is lost', async () => {
+    await writeSettingsJson({ modelSources: [] })
+    const { settings, localPath, models } = await load()
+    const loaded = settings.getSettings()
+    const fileB = join(dataRoot(), 'b.safetensors')
+    const fileC = join(dataRoot(), 'c.safetensors')
+    await writeFile(fileB, 'b')
+    await writeFile(fileC, 'c')
+    const [linkedB, linkedC] = await Promise.all([
+      models.linkAdapterFile(loaded, { path: fileB }),
+      models.linkAdapterFile(loaded, { path: fileC }),
+    ])
+    const read = await models.readLocalAdapterIndex(loaded, localPath.resolveSourcePolicy(loaded, false))
+    expect(read.status).toBe('ok')
+    if (read.status === 'ok') {
+      const ids = read.records.map((item) => item.id)
+      expect(ids).toEqual(expect.arrayContaining([linkedB.id, linkedC.id]))
+    }
   })
 })

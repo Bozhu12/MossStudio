@@ -144,6 +144,22 @@ function localAdapterFile(settings: Settings): string {
   return join(paths.adapters(settings.modelsRoot, settings.modelDirectories), 'index.json')
 }
 
+let adapterIndexQueue: Promise<unknown> = Promise.resolve()
+
+/**
+ * Serialises the read-modify-write of the adapter index so a delete, a linked import and a trained
+ * registration never overwrite each other's records. The queue swallows failures so one rejected
+ * writer cannot block the next. Never call anything inside that takes this lock again (deadlock).
+ */
+function withAdapterIndexLock<T>(work: () => Promise<T>): Promise<T> {
+  const run = adapterIndexQueue.then(work, work)
+  adapterIndexQueue = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  return run
+}
+
 async function containedPath(root: string, target: string, policy: SourcePolicy): Promise<string | null> {
   const status = await resolveLocalPathStatus(target, policy)
   if (status.status !== 'ok' || status.path === root || !isInside(root, status.path)) return null
@@ -184,8 +200,10 @@ export async function readLocalAdapterIndex(
   if (status.status === 'missing') return { status: 'ok', absent: true, records: [] }
   if (!isInside(rootStatus.path, status.path)) return { status: 'denied', reason: 'outside-root' }
   try {
-    const raw = JSON.parse(await readFile(status.path, 'utf8')) as LocalAdapterIndex
-    return { status: 'ok', absent: false, records: Array.isArray(raw.adapters) ? raw.adapters : [] }
+    const raw = JSON.parse(await readFile(status.path, 'utf8')) as unknown
+    const records = raw && typeof raw === 'object' ? (raw as LocalAdapterIndex).adapters : undefined
+    if (!Array.isArray(records)) return { status: 'failed', error: '索引格式损坏' }
+    return { status: 'ok', absent: false, records }
   } catch (error) {
     return { status: 'failed', error: error instanceof Error ? error.message : String(error) }
   }
@@ -208,6 +226,7 @@ export async function registerTrainedAdapter(
     origin?: LocalAdapterRecord['origin']
   },
 ): Promise<AdapterEntry> {
+  return withAdapterIndexLock(async () => {
   const id = input.id.replace(/[^A-Za-z0-9._-]/g, '-')
   const indexRead = await readLocalAdapterIndex(settings, resolveSourcePolicy(settings, false))
   if (indexRead.status !== 'ok') throw adapterIndexUnwritable(indexRead)
@@ -253,6 +272,7 @@ export async function registerTrainedAdapter(
     installed: true,
     installedBytes: record.sizeBytes,
   }
+  })
 }
 
 function localAdapterTags(origin: LocalAdapterRecord['origin']): string[] {
@@ -270,6 +290,7 @@ function localAdapterNotes(origin: LocalAdapterRecord['origin']): string {
  * updates its row instead of adding another.
  */
 export async function linkAdapterFile(settings: Settings, input: { path: string; base?: string }): Promise<AdapterEntry> {
+  return withAdapterIndexLock(async () => {
   const info = await stat(input.path)
   const id = `lora-${createHash('sha1').update(modelPathKey(input.path)).digest('hex').slice(0, 16)}`
   const indexRead = await readLocalAdapterIndex(settings, resolveSourcePolicy(settings, false))
@@ -296,6 +317,7 @@ export async function linkAdapterFile(settings: Settings, input: { path: string;
   )
   invalidateCatalog()
   return localAdapterEntry(record, true)
+  })
 }
 
 function localAdapterEntry(record: LocalAdapterRecord, installed: boolean, canonical?: string): AdapterEntry {
@@ -1507,11 +1529,9 @@ export async function deleteModel(kind: 'model' | 'adapter', id: string, setting
   if (installing.size > 0) throw new Error('有组件正在下载或校验，请先暂停并稍后重试')
   deleting.add(id)
   try {
-    let adapterRecords: LocalAdapterRecord[] | null = null
     if (kind === 'adapter') {
       const indexRead = await readLocalAdapterIndex(settings, resolveSourcePolicy(settings, false))
       if (indexRead.status !== 'ok') throw adapterIndexUnwritable(indexRead)
-      adapterRecords = indexRead.records
     }
     const catalog = await getCatalog(settings, false, resolveSourcePolicy(settings, false))
     const entry = kind === 'model' ? catalog.models.find((m) => m.id === id) : catalog.adapters.find((m) => m.id === id)
@@ -1519,10 +1539,15 @@ export async function deleteModel(kind: 'model' | 'adapter', id: string, setting
     if ((await listJobs()).some((job) => ['starting', 'running', 'canceling'].includes(job.state)))
       throw new Error('有任务正在运行，请结束任务后再删除模型文件')
     if (kind === 'adapter') {
-      await rm(join(paths.adapters(settings.modelsRoot, settings.modelDirectories), id), { recursive: true, force: true })
-      const adapters = (adapterRecords ?? []).filter((a) => a.id !== id)
-      await writeFile(localAdapterFile(settings), JSON.stringify({ schema_version: 1, adapters }, null, 2))
-      invalidateCatalog()
+      await withAdapterIndexLock(async () => {
+        // Re-read inside the lock: the list from before the slow catalog/job checks may already be stale.
+        const indexRead = await readLocalAdapterIndex(settings, resolveSourcePolicy(settings, false))
+        if (indexRead.status !== 'ok') throw adapterIndexUnwritable(indexRead)
+        await rm(join(paths.adapters(settings.modelsRoot, settings.modelDirectories), id), { recursive: true, force: true })
+        const adapters = indexRead.records.filter((a) => a.id !== id)
+        await writeFile(localAdapterFile(settings), JSON.stringify({ schema_version: 1, adapters }, null, 2))
+        invalidateCatalog()
+      })
       return
     }
     const model = entry as ModelEntry
