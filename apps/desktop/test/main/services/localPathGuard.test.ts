@@ -244,7 +244,7 @@ describe('local path guard before filesystem access', () => {
       modelSources: [{ id: 'net', kind: 'custom', path: root, desktopAuthorized: true }],
     })
     const snapshotKey = createHash('sha256')
-      .update(JSON.stringify([[[('net') as string, 'custom', modelPathKey(root)]], [modelPathKey(modelsRoot)]]))
+      .update(JSON.stringify([[['net' as string, 'custom', modelPathKey(root)]], [modelPathKey(modelsRoot)]]))
       .digest('hex')
     await mkdir(join(dataRoot(), 'cache'), { recursive: true })
     await writeFile(

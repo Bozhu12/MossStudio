@@ -104,12 +104,7 @@ function authorizedNetworkPath(path: string, roots: readonly string[] | undefine
   })
 }
 
-async function pathHasNetworkLink(
-  path: string,
-  seen: Set<string>,
-  depth: number,
-  roots?: readonly string[],
-): Promise<boolean> {
+async function pathHasNetworkLink(path: string, seen: Set<string>, depth: number, roots?: readonly string[]): Promise<boolean> {
   if (!path) return true
   if (isNetworkPath(path)) return !authorizedNetworkPath(path, roots)
   const full = resolve(path)

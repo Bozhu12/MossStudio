@@ -101,7 +101,10 @@ describe('legacy desktop network sources and picked-folder authorization', () =>
       expect.objectContaining({ kind: 'custom', path: SHARE, desktopAuthorized: true }),
     ])
     expect(
-      await local.localPath.resolveLocalPathStatus(SHARE + '/lora.safetensors', local.localPath.resolveSourcePolicy(local.settings.getSettings(), false)),
+      await local.localPath.resolveLocalPathStatus(
+        SHARE + '/lora.safetensors',
+        local.localPath.resolveSourcePolicy(local.settings.getSettings(), false),
+      ),
     ).toEqual({ status: 'ok', path: SHARE + '/lora.safetensors' })
 
     await writeSettingsJson({ modelSources: [] })
@@ -126,9 +129,9 @@ describe('local adapter index read/write policy', () => {
     const source = join(dataRoot(), 'lora.safetensors')
     await writeFile(source, 'x')
     await expect(models.linkAdapterFile(loaded, { path: source })).rejects.toMatchObject({ code: 'E_ADAPTER_INDEX' })
-    await expect(
-      models.registerTrainedAdapter(loaded, { id: 't1', name: 'T1', sourcePath: source }),
-    ).rejects.toMatchObject({ code: 'E_ADAPTER_INDEX' })
+    await expect(models.registerTrainedAdapter(loaded, { id: 't1', name: 'T1', sourcePath: source })).rejects.toMatchObject({
+      code: 'E_ADAPTER_INDEX',
+    })
     await expect(models.deleteModel('adapter', 'anything', loaded)).rejects.toMatchObject({ code: 'E_ADAPTER_INDEX' })
   })
 
@@ -144,9 +147,9 @@ describe('local adapter index read/write policy', () => {
     const source = join(dataRoot(), 'lora.safetensors')
     await writeFile(source, 'x')
     await expect(models.linkAdapterFile(loaded, { path: source })).rejects.toMatchObject({ code: 'E_ADAPTER_INDEX' })
-    await expect(
-      models.registerTrainedAdapter(loaded, { id: 't2', name: 'T2', sourcePath: source }),
-    ).rejects.toMatchObject({ code: 'E_ADAPTER_INDEX' })
+    await expect(models.registerTrainedAdapter(loaded, { id: 't2', name: 'T2', sourcePath: source })).rejects.toMatchObject({
+      code: 'E_ADAPTER_INDEX',
+    })
     expect(await readFile(index, 'utf8')).toBe('{broken')
     expect(existsSync(join(adaptersDir, 't2'))).toBe(false)
   })
@@ -213,9 +216,9 @@ describe('local adapter index read/write policy', () => {
     const source = join(dataRoot(), 'lora.safetensors')
     await writeFile(source, 'x')
     await expect(models.linkAdapterFile(loaded, { path: source })).rejects.toMatchObject({ code: 'E_ADAPTER_INDEX' })
-    await expect(
-      models.registerTrainedAdapter(loaded, { id: 't3', name: 'T3', sourcePath: source }),
-    ).rejects.toMatchObject({ code: 'E_ADAPTER_INDEX' })
+    await expect(models.registerTrainedAdapter(loaded, { id: 't3', name: 'T3', sourcePath: source })).rejects.toMatchObject({
+      code: 'E_ADAPTER_INDEX',
+    })
     expect(await readFile(index, 'utf8')).toBe(broken)
   })
 

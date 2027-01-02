@@ -1074,8 +1074,7 @@ async function startEngineJobNow(input: StartEngineJobInput, queuedJob?: JobReco
       }
     } else {
       modelPath =
-        (await resolveLegacyModelPath(join(paths.hub(settings.modelsRoot), 'models--OpenMOSS-Team--MOSS-Image-SFT'), policy)) ??
-        undefined
+        (await resolveLegacyModelPath(join(paths.hub(settings.modelsRoot), 'models--OpenMOSS-Team--MOSS-Image-SFT'), policy)) ?? undefined
     }
     // Single files replace the folder's weights; the engine still reads its configs and tokenizer.
     if (!modelPath) {

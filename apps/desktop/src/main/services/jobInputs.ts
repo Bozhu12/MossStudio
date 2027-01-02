@@ -128,8 +128,7 @@ export async function validateJobInputs(source: Record<string, unknown>, context
     ...(inputs.visionReferences?.paths ?? []),
     ...(inputs.control?.images ?? []).map((image) => image.path),
   ]
-  if (picturePaths.some((path) => typeof path === 'string' && isNetworkPath(path)))
-    throw codedError('E_INPUT', '图片路径不能是网络位置')
+  if (picturePaths.some((path) => typeof path === 'string' && isNetworkPath(path))) throw codedError('E_INPUT', '图片路径不能是网络位置')
   // Control adapters are local files; an SSH host cannot read them, whatever its hello says (or failed to say).
   if (context.remote && inputs.control) {
     throw unsupported('在其他电脑上运行时暂不支持控制图，请移除控制图或改回这台电脑')
@@ -179,10 +178,7 @@ export async function validateJobInputs(source: Record<string, unknown>, context
   if (inputs.mask) out.mask = { path: await checkImage(inputs.mask.path, '遮罩', roots, policy) }
   if (inputs.control) {
     if (!adapterPath || !adapterEntry) {
-      throw codedError(
-        'E_INPUT_PATH',
-        `控制适配器「${byId?.name ?? basename(controlRef)}」没有登记或已被移动，请到模型页重新添加`,
-      )
+      throw codedError('E_INPUT_PATH', `控制适配器「${byId?.name ?? basename(controlRef)}」没有登记或已被移动，请到模型页重新添加`)
     }
     for (const image of inputs.control.images) {
       if (adapterEntry.controlKinds.length && !adapterEntry.controlKinds.includes(image.kind)) {

@@ -146,8 +146,7 @@ async function localBaseModel(settings: Settings): Promise<TrainingReadiness['ba
   let missingBytes = 0
   for (const id of download ? [...Object.values(download.components), download.support] : []) {
     const model = catalog.models.find((item) => item.id === id)
-    if (model && !model.installed)
-      missingBytes += await modelMissingBytes(settings, model, resolveSourcePolicy(settings, false))
+    if (model && !model.installed) missingBytes += await modelMissingBytes(settings, model, resolveSourcePolicy(settings, false))
   }
   return { bundleId: BASE_DOWNLOAD, name: download?.name ?? BASE_NAME, installed: false, missingBytes }
 }

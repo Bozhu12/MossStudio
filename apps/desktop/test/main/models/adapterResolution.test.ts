@@ -70,11 +70,9 @@ describe('resolveCanvasAdapters (real models resolver)', () => {
   })
 
   it('fails loudly, naming every missing adapter', async () => {
-    const error = await resolveCanvasAdapters(settings(), [
-      { id: 'missing-a' },
-      { id: 'style' },
-      { id: 'missing-b' },
-    ]).catch((e: unknown) => e)
+    const error = await resolveCanvasAdapters(settings(), [{ id: 'missing-a' }, { id: 'style' }, { id: 'missing-b' }]).catch(
+      (e: unknown) => e,
+    )
     expect(error).toBeInstanceOf(AdapterResolutionError)
     expect((error as Error).message).toContain('「missing-a」「missing-b」')
   })

@@ -86,9 +86,7 @@ export async function startRequestedEngineJob(raw: Record<string, unknown>, opti
   const adapters = await resolveCanvasAdapters(settings, raw['adapters'], { hostId, policy })
   const base = Object.fromEntries(
     Object.entries(raw).filter(
-      ([key]) =>
-        !INPUT_KEYS.has(key) &&
-        !['remoteModelPath', 'allowNetwork', 'web', 'authorizedRoots', 'policy'].includes(key),
+      ([key]) => !INPUT_KEYS.has(key) && !['remoteModelPath', 'allowNetwork', 'web', 'authorizedRoots', 'policy'].includes(key),
     ),
   )
   base['web'] = web

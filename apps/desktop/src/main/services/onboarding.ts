@@ -112,8 +112,7 @@ export async function getOnboardingStatus(
   const modelIds = bundle ? ids(bundle) : []
   const bundleName = bundle?.name
   const shared = modelIds.filter(isSharedModelId)
-  const gone =
-    choice && (!bundle || (await Promise.all(shared.map((id) => resolveSharedWeight(id, policy)))).some((path) => !path))
+  const gone = choice && (!bundle || (await Promise.all(shared.map((id) => resolveSharedWeight(id, policy)))).some((path) => !path))
   const modelCount = fullModelReady ? modelIds.length : modelIds.filter((id) => installed.has(id)).length
   const modelReady = !gone && (fullModelReady || (modelIds.length > 0 && modelCount === modelIds.length))
   // What is still to download, counted like the check before each download starts (a partial download counts its .part files).

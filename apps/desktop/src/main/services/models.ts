@@ -186,10 +186,7 @@ function adapterIndexUnwritable(read: Exclude<AdapterIndexRead, { status: 'ok' }
 }
 
 /** Reads the local LoRA index without hiding why it could not be read: absent, denied, failed or a real list. */
-export async function readLocalAdapterIndex(
-  settings: Settings,
-  policy: SourcePolicy = DENY_SOURCE_POLICY,
-): Promise<AdapterIndexRead> {
+export async function readLocalAdapterIndex(settings: Settings, policy: SourcePolicy = DENY_SOURCE_POLICY): Promise<AdapterIndexRead> {
   const root = paths.adapters(settings.modelsRoot, settings.modelDirectories)
   const rootStatus = await resolveLocalPathStatus(root, policy)
   if (rootStatus.status === 'unsafe') return { status: 'denied', reason: 'unsafe' }
@@ -227,51 +224,51 @@ export async function registerTrainedAdapter(
   },
 ): Promise<AdapterEntry> {
   return withAdapterIndexLock(async () => {
-  const id = input.id.replace(/[^A-Za-z0-9._-]/g, '-')
-  const indexRead = await readLocalAdapterIndex(settings, resolveSourcePolicy(settings, false))
-  if (indexRead.status !== 'ok') throw adapterIndexUnwritable(indexRead)
-  const existing = indexRead.records.filter((item) => item.id !== id)
-  const destDir = join(paths.adapters(settings.modelsRoot, settings.modelDirectories), id)
-  await mkdir(destDir, { recursive: true })
-  const file = basename(input.sourcePath)
-  // Registering an id again replaces its weights (a training whose chosen step changed); a file left
-  // from before under another name would be the one resolveAdapterFile finds first.
-  for (const name of await readdir(destDir)) {
-    if (name !== file && name.toLowerCase().endsWith('.safetensors')) await rm(join(destDir, name), { force: true })
-  }
-  await copyFile(input.sourcePath, join(destDir, file))
-  const info = await stat(join(destDir, file))
-  const origin = input.origin ?? 'trained'
-  const record: LocalAdapterRecord = {
-    id,
-    name: input.name || id,
-    path: destDir,
-    kind: input.kind ?? 'lora',
-    base: input.base,
-    license: input.license ?? 'local',
-    files: [file],
-    sizeBytes: info.size,
-    createdAt: new Date().toISOString(),
-    origin,
-  }
-  await writeFile(localAdapterFile(settings), JSON.stringify({ schema_version: 1, adapters: [...existing, record] }, null, 2), 'utf8')
-  invalidateCatalog()
-  return {
-    id,
-    name: record.name,
-    provider: 'local',
-    repo: record.path,
-    revision: 'local',
-    kind: record.kind,
-    base: record.base,
-    license: record.license,
-    files: record.files,
-    sizeBytes: record.sizeBytes,
-    tags: localAdapterTags(origin),
-    notes: localAdapterNotes(origin),
-    installed: true,
-    installedBytes: record.sizeBytes,
-  }
+    const id = input.id.replace(/[^A-Za-z0-9._-]/g, '-')
+    const indexRead = await readLocalAdapterIndex(settings, resolveSourcePolicy(settings, false))
+    if (indexRead.status !== 'ok') throw adapterIndexUnwritable(indexRead)
+    const existing = indexRead.records.filter((item) => item.id !== id)
+    const destDir = join(paths.adapters(settings.modelsRoot, settings.modelDirectories), id)
+    await mkdir(destDir, { recursive: true })
+    const file = basename(input.sourcePath)
+    // Registering an id again replaces its weights (a training whose chosen step changed); a file left
+    // from before under another name would be the one resolveAdapterFile finds first.
+    for (const name of await readdir(destDir)) {
+      if (name !== file && name.toLowerCase().endsWith('.safetensors')) await rm(join(destDir, name), { force: true })
+    }
+    await copyFile(input.sourcePath, join(destDir, file))
+    const info = await stat(join(destDir, file))
+    const origin = input.origin ?? 'trained'
+    const record: LocalAdapterRecord = {
+      id,
+      name: input.name || id,
+      path: destDir,
+      kind: input.kind ?? 'lora',
+      base: input.base,
+      license: input.license ?? 'local',
+      files: [file],
+      sizeBytes: info.size,
+      createdAt: new Date().toISOString(),
+      origin,
+    }
+    await writeFile(localAdapterFile(settings), JSON.stringify({ schema_version: 1, adapters: [...existing, record] }, null, 2), 'utf8')
+    invalidateCatalog()
+    return {
+      id,
+      name: record.name,
+      provider: 'local',
+      repo: record.path,
+      revision: 'local',
+      kind: record.kind,
+      base: record.base,
+      license: record.license,
+      files: record.files,
+      sizeBytes: record.sizeBytes,
+      tags: localAdapterTags(origin),
+      notes: localAdapterNotes(origin),
+      installed: true,
+      installedBytes: record.sizeBytes,
+    }
   })
 }
 
@@ -291,32 +288,32 @@ function localAdapterNotes(origin: LocalAdapterRecord['origin']): string {
  */
 export async function linkAdapterFile(settings: Settings, input: { path: string; base?: string }): Promise<AdapterEntry> {
   return withAdapterIndexLock(async () => {
-  const info = await stat(input.path)
-  const id = `lora-${createHash('sha1').update(modelPathKey(input.path)).digest('hex').slice(0, 16)}`
-  const indexRead = await readLocalAdapterIndex(settings, resolveSourcePolicy(settings, false))
-  if (indexRead.status !== 'ok') throw adapterIndexUnwritable(indexRead)
-  const existing = indexRead.records
-  const previous = existing.find((item) => item.id === id)
-  const record: LocalAdapterRecord = {
-    id,
-    name: previous?.name ?? basename(input.path).replace(/\.[^.]+$/, ''),
-    path: dirname(input.path),
-    file: input.path,
-    kind: 'lora',
-    base: input.base,
-    license: 'local',
-    files: [basename(input.path)],
-    sizeBytes: info.size,
-    createdAt: previous?.createdAt ?? new Date().toISOString(),
-    origin: 'linked',
-  }
-  await mkdir(paths.adapters(settings.modelsRoot, settings.modelDirectories), { recursive: true })
-  await writeFileAtomic(
-    localAdapterFile(settings),
-    JSON.stringify({ schema_version: 1, adapters: [...existing.filter((item) => item.id !== id), record] }, null, 2),
-  )
-  invalidateCatalog()
-  return localAdapterEntry(record, true)
+    const info = await stat(input.path)
+    const id = `lora-${createHash('sha1').update(modelPathKey(input.path)).digest('hex').slice(0, 16)}`
+    const indexRead = await readLocalAdapterIndex(settings, resolveSourcePolicy(settings, false))
+    if (indexRead.status !== 'ok') throw adapterIndexUnwritable(indexRead)
+    const existing = indexRead.records
+    const previous = existing.find((item) => item.id === id)
+    const record: LocalAdapterRecord = {
+      id,
+      name: previous?.name ?? basename(input.path).replace(/\.[^.]+$/, ''),
+      path: dirname(input.path),
+      file: input.path,
+      kind: 'lora',
+      base: input.base,
+      license: 'local',
+      files: [basename(input.path)],
+      sizeBytes: info.size,
+      createdAt: previous?.createdAt ?? new Date().toISOString(),
+      origin: 'linked',
+    }
+    await mkdir(paths.adapters(settings.modelsRoot, settings.modelDirectories), { recursive: true })
+    await writeFileAtomic(
+      localAdapterFile(settings),
+      JSON.stringify({ schema_version: 1, adapters: [...existing.filter((item) => item.id !== id), record] }, null, 2),
+    )
+    invalidateCatalog()
+    return localAdapterEntry(record, true)
   })
 }
 
@@ -353,7 +350,11 @@ export async function findAdapterName(settings: Settings, id: string, policy: So
 }
 
 /** Resolve an installed adapter's weight file (LoRA safetensors) on disk; null when missing. */
-export async function resolveAdapterFile(settings: Settings, id: string, policy: SourcePolicy = DENY_SOURCE_POLICY): Promise<string | null> {
+export async function resolveAdapterFile(
+  settings: Settings,
+  id: string,
+  policy: SourcePolicy = DENY_SOURCE_POLICY,
+): Promise<string | null> {
   if (isSharedModelId(id)) return resolveSharedWeight(id, policy)
   const linked = (await readLocalAdapters(settings, policy)).find((record) => record.id === id && record.origin === 'linked')
   if (linked?.file) {
@@ -529,9 +530,7 @@ async function findInstall(
       const snapshotStatus = await resolveLocalPathStatus(join(dir, 'snapshots', record.sha), policy)
       if (snapshotStatus.status !== 'ok' || !isInside(dir, snapshotStatus.path)) continue
       const root = snapshotStatus.path
-      if (
-        !(await validateSnapshot(root, record.entries, model.format === 'comfyui' ? 'comfyui' : model.role, model.subfolder, policy))
-      )
+      if (!(await validateSnapshot(root, record.entries, model.format === 'comfyui' ? 'comfyui' : model.role, model.subfolder, policy)))
         continue
       if (model.role === 'full') {
         let valid = true
@@ -556,11 +555,7 @@ async function findInstall(
   return null
 }
 
-export async function getCatalog(
-  settings: Settings,
-  force = false,
-  policy: SourcePolicy = DENY_SOURCE_POLICY,
-): Promise<Catalog> {
+export async function getCatalog(settings: Settings, force = false, policy: SourcePolicy = DENY_SOURCE_POLICY): Promise<Catalog> {
   const key = JSON.stringify([paths.models(settings.modelsRoot), settings.modelDirectories, policy.web, policy.authorizedRoots])
   if (catalogCache && catalogRoot === key && !force) return catalogCache
   let raw = BUILTIN
@@ -791,7 +786,10 @@ export async function getCatalog(
   models.push(...external)
   const adapters: AdapterEntry[] = await Promise.all(
     (raw.adapters ?? []).map(async (adapter) => {
-      const dirStatus = await resolveLocalPathStatus(join(paths.adapters(settings.modelsRoot, settings.modelDirectories), adapter.id), policy)
+      const dirStatus = await resolveLocalPathStatus(
+        join(paths.adapters(settings.modelsRoot, settings.modelDirectories), adapter.id),
+        policy,
+      )
       if (dirStatus.status !== 'ok') {
         return {
           id: adapter.id,
@@ -977,11 +975,7 @@ async function fileStates(
  * less what is on disk, reused blobs included. A part that never started has
  * no file list yet, so its catalog size stands.
  */
-export async function modelMissingBytes(
-  settings: Settings,
-  entry: ModelEntry,
-  policy: SourcePolicy = DENY_SOURCE_POLICY,
-): Promise<number> {
+export async function modelMissingBytes(settings: Settings, entry: ModelEntry, policy: SourcePolicy = DENY_SOURCE_POLICY): Promise<number> {
   if (entry.installed) return 0
   const dirStatus = await resolveLocalPathStatus(cacheDir(settings, entry.repo, entry.role), policy)
   if (dirStatus.status !== 'ok') return entry.sizeBytes

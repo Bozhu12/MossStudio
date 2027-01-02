@@ -18,7 +18,14 @@ import type {
 import { SHARED_MODEL_PREFIX } from '@shared/sharedModels'
 import { importProblemText, recognize } from '@shared/modelImport'
 import { writeFileAtomic } from '../lib/atomicWrite'
-import { DENY_SOURCE_POLICY, isNetworkPath, modelPathKey, resolveLocalPathStatus, resolveSourcePolicy, type SourcePolicy } from '../lib/localPath'
+import {
+  DENY_SOURCE_POLICY,
+  isNetworkPath,
+  modelPathKey,
+  resolveLocalPathStatus,
+  resolveSourcePolicy,
+  type SourcePolicy,
+} from '../lib/localPath'
 import { isInside, paths } from '../lib/paths'
 import { withEngineRequests, type EngineRequest } from '../lib/probeEngine'
 import { localServerPath } from './engineInstalls'

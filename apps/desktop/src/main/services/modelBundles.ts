@@ -66,7 +66,8 @@ async function componentFile(id: string, settings: Settings, policy: SourcePolic
   const weights = record.entries.filter((file) => file.path.endsWith('.safetensors'))
   if (weights.length !== 1) throw new Error(`组件文件不完整：${model.name}。请在模型库修复组件。`)
   const status = await resolveLocalPathStatus(safePath(root, weights[0]!.path), policy)
-  if (status.status !== 'ok' || !isInside(root, status.path) || status.path === root) throw new Error(`组件文件不完整：${model.name}。请在模型库修复组件。`)
+  if (status.status !== 'ok' || !isInside(root, status.path) || status.path === root)
+    throw new Error(`组件文件不完整：${model.name}。请在模型库修复组件。`)
   return status.path
 }
 
@@ -141,12 +142,7 @@ export async function prepareModelBundle(
  * person's folder) into `<models root>/bundles/<key>/`, reused while its
  * manifest and file sizes match. A path two parts share is taken from the first.
  */
-async function materializeBundle(
-  bundleId: string,
-  ids: string[],
-  settings: Settings,
-  policy: SourcePolicy,
-): Promise<string> {
+async function materializeBundle(bundleId: string, ids: string[], settings: Settings, policy: SourcePolicy): Promise<string> {
   return (await bundleFolder(bundleId, ids, settings, true, policy)).path
 }
 
@@ -219,7 +215,8 @@ async function bundleFolder(
     const candidate = join(canonicalRoot, name)
     try {
       const candidateStatus = await resolveLocalPathStatus(candidate, policy)
-      if (candidateStatus.status !== 'ok' || candidateStatus.path === canonicalRoot || !isInside(canonicalRoot, candidateStatus.path)) continue
+      if (candidateStatus.status !== 'ok' || candidateStatus.path === canonicalRoot || !isInside(canonicalRoot, candidateStatus.path))
+        continue
       const folder = candidateStatus.path
       const manifestStatus = await resolveLocalPathStatus(join(folder, 'clover_model.json'), policy)
       if (manifestStatus.status !== 'ok' || !isInside(folder, manifestStatus.path)) continue
