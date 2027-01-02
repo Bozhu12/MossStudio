@@ -156,7 +156,7 @@ export function webControlAdaptersView(adapters: readonly ControlAdapterEntry[])
 
 function cleanParamPaths(params: JobParams): JobParams {
   const next = { ...params } as JobParams & Record<string, unknown>
-  if (next.adapters) next.adapters = next.adapters.map((adapter) => ({ strength: adapter.strength }) as JobParams['adapters'][number])
+  if (next.adapters) next.adapters = next.adapters.map((adapter) => ({ strength: adapter.strength }) as NonNullable<JobParams['adapters']>[number])
   if (next.initImage) next.initImage = { ...next.initImage, path: undefined as unknown as string }
   if (next.mask) next.mask = { ...next.mask, path: undefined as unknown as string }
   if (next.control) {
