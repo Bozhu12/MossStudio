@@ -60,12 +60,7 @@ export async function webIpcInvoke(params: Record<string, unknown>): Promise<unk
     case 'controlAdaptersList':
       return listControlAdapters()
     case 'onboardingStatus':
-      const onboarding = getOnboardingStatus as unknown as (
-        settings: ReturnType<typeof getSettings>,
-        hostId: string | undefined,
-        options: { web: boolean },
-      ) => Promise<unknown>
-      return onboarding(getSettings(), input['hostId'] as string | undefined, { web: true })
+      return getOnboardingStatus(getSettings(), input['hostId'] as string | undefined, { web: true })
     case 'mossInferDownloadState':
       return getMossInferDownloadState()
     case 'projectSave': {

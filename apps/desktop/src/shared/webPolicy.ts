@@ -113,7 +113,14 @@ export function webEventPayload(channel: string, payload: unknown): { forward: f
 /** Account administration stays on the desktop; the LAN token only enters owner-local creation mode. */
 export const WEB_CORS_ALLOW_HEADERS = 'authorization, content-type, x-clover-desktop'
 
+/**
+ * Every account and admin route is refused before its handler except GET /api/account/status.
+ * That one public status route answers a constant synthetic owner-local session (no account data,
+ * accountService is not called); the browser bridge answers authStatus/authUseLocal locally and
+ * never requests it, but older pages and self-tests still read it, so it stays allowed.
+ */
 export function isWebBlockedApiRoute(method: string, pathname: string): boolean {
-  if (pathname.startsWith('/api/admin/')) return true
-  return method !== 'GET' && ['/api/account/start', '/api/account/verify', '/api/account/logout'].includes(pathname)
+  if (pathname === '/api/admin' || pathname.startsWith('/api/admin/')) return true
+  if (pathname === '/api/account/status') return method !== 'GET'
+  return pathname === '/api/account' || pathname.startsWith('/api/account/')
 }

@@ -112,7 +112,7 @@ Pictures leave the app through four channels in `main/services/pictureExport.ts`
 
 The assistant's tools cross this boundary the other way. `shared/agent/` is the tool rack: `schemas.ts` holds one Zod schema per tool (`TOOL_SCHEMAS`, the only place a tool's arguments are written down), `registry.ts` lists every tool with its pack, risk and summary (`AGENT_TOOLS`, `resolveToolset`, `toolDefinitions`, which generates the provider's JSON Schema), and `cards.ts` defines the cards a tool can put in the chat (`choice`, `plan`, `confirm`) and their answers. `main/services/ai.ts` runs the chat with a provider and relays each tool call to the window that asked (`event:ai-tool-call`, with the conversation's `mode`, `auto` or `advanced`); the renderer executes it (`lib/agent/executor.ts`) and answers over `ai:tool-result`; a card's answer comes back over `ai:card-answer`. In `advanced` mode writes are held back and main gathers them into one plan card for the user to confirm. Constants from the retired instance and runtime pages (`instances:*`, `runtime:*`, `cases:*`, `git:*`, `jobs:start`) are still declared and have no handler.
 
-Events go through `emit(channel, payload)` in `main/lib/events.ts`, which sends to every open window and to `onEmit` listeners; the backend subscribes and rebroadcasts over WebSocket. The renderer listens with `onEvent(channel, cb)`.
+Events go through `emit(channel, payload)` in `main/lib/events.ts`, which sends to every open window; `onEmit` listeners and the LAN WebSocket subscription are filtered through the `webEventPayload` allowlist and projection (projecting `settingsChanged`) in `shared/webPolicy.ts`. The renderer listens with `onEvent(channel, cb)`.
 
 ## External Agents, LoRA trigger words and Worker hosts
 

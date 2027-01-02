@@ -14,7 +14,7 @@ The access code is valid for the whole lifetime of this backend instance: it is 
 
 ## Access-code mode is the local owner, not an account login
 
-A valid access code enters the owner-local creation mode, not the desktop owner's full administrator session: `authStatus` answers `{ authenticated: true, email: null, owner: true, isAdmin: false }` (the desktop 本机使用（免登录）session reports `isAdmin: true`). It is **not** an email login and never creates or changes an account session. Email-code login, sending codes and account management stay on the desktop (the HTTP routes `/api/admin/*` and `/api/account/start|verify|logout` return 403). 设置 › 账号 shows 本机使用（免登录）; 退出登录 clears this tab's stored access code and returns to the 连接到电脑 screen without touching the desktop's account session.
+A valid access code enters the owner-local creation mode, not the desktop owner's full administrator session: `authStatus` answers `{ authenticated: true, email: null, owner: true, isAdmin: false }` (the desktop 本机使用（免登录）session reports `isAdmin: true`). It is **not** an email login and never creates or changes an account session. Email-code login, sending codes and account management stay on the desktop (every HTTP route under `/api/account/` except `GET /api/account/status`, including `/api/account/guide`, and every `/api/admin/*` route returns 403 before its handler). 设置 › 账号 shows 本机使用（免登录）; 退出登录 clears this tab's stored access code and returns to the 连接到电脑 screen without touching the desktop's account session.
 
 ## What the browser may change
 

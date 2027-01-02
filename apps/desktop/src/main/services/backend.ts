@@ -42,11 +42,7 @@ function handleRpc(source: UtilityProcess, message: Record<string, unknown>): vo
       if (method === 'startEngineJob') {
         // LoRA ids are resolved and image inputs validated (paths, limits, engine support).
         const input = (params['input'] ?? params) as Record<string, unknown>
-        const startJob = startRequestedEngineJob as unknown as (
-          raw: Record<string, unknown>,
-          options: { web?: boolean },
-        ) => Promise<unknown>
-        respond(await startJob(input, { web: params['web'] === true }))
+        respond(await startRequestedEngineJob(input, { web: params['web'] === true }))
       } else if (method === 'importImage') {
         // The LAN web UI uploads the picture's bytes (it has no local path).
         respond(await importImageBytes(String(params['projectId'] ?? ''), Buffer.from(String(params['base64'] ?? ''), 'base64')))
@@ -75,12 +71,7 @@ function handleRpc(source: UtilityProcess, message: Record<string, unknown>): vo
         deleteProject(String(params['id'] ?? ''))
         respond(true)
       } else if (method === 'listModels') {
-        const listCatalog = getCatalog as unknown as (
-          settings: ReturnType<typeof getSettings>,
-          force: boolean,
-          policy: ReturnType<typeof resolveSourcePolicy>,
-        ) => Promise<unknown>
-        respond(await listCatalog(getSettings(), false, resolveSourcePolicy(getSettings(), true)))
+        respond(await getCatalog(getSettings(), false, resolveSourcePolicy(getSettings(), true)))
       } else if (method === 'listGallery') {
         respond(await listGallery(getSettings(), params as never))
       } else if (method === 'galleryFile') {

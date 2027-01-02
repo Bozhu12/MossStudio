@@ -21,7 +21,7 @@ The backend is a small utility process that turns HTTP and WebSocket requests fr
 
 The backend keeps only short-lived WebSocket tickets (`wsTickets`) and per-process pending RPC ids. Every API request becomes one `rpc(method, params)` message over `parentPort`; `handleRpc` in `main/services/backend.ts` dispatches the method to a main service and posts the result back to the exact backend process that asked (a restarted backend never receives an old request's answer). An RPC that does not answer within 120 seconds fails the request. Main pushes only the allowlisted/projected events from `shared/webPolicy.ts` to the backend, which rebroadcasts them to WebSocket clients (section 4).
 
-Requests must carry the token in the `Authorization: Bearer <token>` header (query tokens are refused; the token/desktop key are checked for expected hex format and constant-time equality). `/health` and the static files are the only exceptions; everything else answers `401 { "error": "unauthorized" }` without it. `/api/admin/*` and account mutations are refused with 403 before their handlers by `isWebBlockedApiRoute`, and `GET /api/account/status` answers a synthetic sanitized owner-local session (`accountService.status` is not called for the web route). Responses carry `Access-Control-Allow-Origin: *` and allow the `authorization`, `content-type` and `x-clover-desktop` headers, so the dev renderer (a different loopback origin) can submit generation requests. `POST /api/engine-jobs` distinguishes the desktop renderer from the LAN web page by the private `x-clover-desktop` header (a constant-time comparison with `CLOVER_DESKTOP_KEY`; the browser never receives that key), and only the desktop may use desktop-authorized network model sources. A JSON body is limited to 2,000,000 characters; a picture or mask upload to 80 MB (`MAX_UPLOAD_BYTES`).
+Requests must carry the token in the `Authorization: Bearer <token>` header (query tokens are refused; the token/desktop key are checked for expected hex format and constant-time equality). `/health` and the static files are the only exceptions; everything else answers `401 { "error": "unauthorized" }` without it. Every `/api/admin/*` route and every `/api/account/*` route except `GET /api/account/status` (so `/api/account/guide`, `/start`, `/verify`, `/logout`, any other method on `/api/account/status` and unknown `/api/account/*` paths) is refused with 403 before its handler by `isWebBlockedApiRoute`; `GET /api/account/status` is the one public status route and answers a synthetic sanitized owner-local session (`accountService.status` is not called for the web route). Responses carry `Access-Control-Allow-Origin: *` and allow the `authorization`, `content-type` and `x-clover-desktop` headers, so the dev renderer (a different loopback origin) can submit generation requests. `POST /api/engine-jobs` distinguishes the desktop renderer from the LAN web page by the private `x-clover-desktop` header (a constant-time comparison with `CLOVER_DESKTOP_KEY`; the browser never receives that key), and only the desktop may use desktop-authorized network model sources. A JSON body is limited to 2,000,000 characters; a picture or mask upload to 80 MB (`MAX_UPLOAD_BYTES`).
 
 Errors are `{ "error": string, "code"?: string }`. `code` is the `E_*` code main raised (`main/lib/codedError.ts`). `E_INPUT*`, `E_IMAGE*`, `E_NOT_SUPPORTED`, `E_GPU_TOO_SMALL`, `E_ACCOUNT*` and `E_CODE` answer 400; `E_FORBIDDEN` answers 403; any other failure 500; an unknown route 404.
 
@@ -35,7 +35,7 @@ Three clients use it:
 
 ## 2. HTTP routes
 
-Every route the backend serves, in `handleRequest` order. Note: `/api/account/start`, `/verify`, `/logout`, `/guide` and every `/api/admin/*` route below are matched by `isWebBlockedApiRoute` before their handler and answer **403** for every client; `GET /api/account/status` is answered synthetically without calling `accountService.status`.
+Every route the backend serves, in `handleRequest` order. Note: every `/api/account/*` route except `GET /api/account/status` (`/start`, `/verify`, `/logout`, `/guide` and any other path or non-GET method) and every `/api/admin/*` route below are matched by `isWebBlockedApiRoute` before their handler and answer **403** for every client; `GET /api/account/status` is the only account route that reaches a handler, and it is answered synthetically without calling `accountService.status`.
 
 | Method and path | Token | RPC → main | Answer |
 | --- | --- | --- | --- |
@@ -59,18 +59,18 @@ Every route the backend serves, in `handleRequest` order. Note: `/api/account/st
 | `POST /api/ipc` | yes | `webIpc` → `webIpcInvoke` | The web allowlist's answer (settings view, onboarding, hosts view, project save, …) |
 | `GET /api/studio/picture?path=` | yes | `studioPicture` → `gallery.readStudioPicture` | Picture bytes the LAN page may show, after the gallery/studio path checks |
 | `GET /api/account/status` | yes | none (synthetic) | Sanitized owner-local session: `{ authenticated: true, email: null, isAdmin: false, owner: true, projectId: null, machineCode: '', configError: null }` |
-| `POST /api/account/start` | yes | `accountStart` → `accountService.startLogin` | `AuthStartResult`; an unlisted email answers 400 `E_ACCOUNT_NOT_ALLOWED` before any mail is sent |
-| `POST /api/account/verify` | yes | `accountVerify` → `accountService.verifyLogin` | `AuthSession` |
-| `POST /api/account/logout` | yes | `accountLogout` → `accountService.logout` | `true` |
-| `GET /api/account/guide` | yes | `accountGuide` → `accountService.latestGuide` | `AdminGuideRecord \| null` |
-| `GET /api/admin/users` | yes | `adminUsers` → `accountService.adminListUsers` | `AdminUserRow[]` |
-| `POST /api/admin/users/status` | yes | `adminUserStatus` → `accountService.adminSetUserStatus` | Updated `AdminUserRow` |
-| `GET /api/admin/allowed` | yes | `adminAllowed` → `accountService.adminListAllowed` | `AdminAllowedRow[]` |
-| `POST /api/admin/allowed` | yes | `adminAllowedAdd` → `accountService.adminAddAllowed` | `AdminAllowedRow[]`; body `{ text, note?, enabled? }` |
-| `POST /api/admin/allowed/update` | yes | `adminAllowedUpdate` → `accountService.adminUpdateAllowed` | `AdminAllowedRow[]`; body `{ email, note?, enabled? }` |
-| `POST /api/admin/allowed/delete` | yes | `adminAllowedDelete` → `accountService.adminDeleteAllowed` | `AdminAllowedRow[]`; body `{ email }` |
+| `POST /api/account/start` | yes | none (blocked by `isWebBlockedApiRoute`) | 403 `{ "error": "账号与系统管理请在桌面端操作" }`; `accountStart` is not sent |
+| `POST /api/account/verify` | yes | none (blocked by `isWebBlockedApiRoute`) | 403; `accountVerify` is not sent |
+| `POST /api/account/logout` | yes | none (blocked by `isWebBlockedApiRoute`) | 403; `accountLogout` is not sent |
+| `GET /api/account/guide` | yes | none (blocked by `isWebBlockedApiRoute`) | 403; `accountGuide` is not sent |
+| `GET /api/admin/users` | yes | none (blocked by `isWebBlockedApiRoute`) | 403; `adminUsers` is not sent |
+| `POST /api/admin/users/status` | yes | none (blocked by `isWebBlockedApiRoute`) | 403; `adminUserStatus` is not sent |
+| `GET /api/admin/allowed` | yes | none (blocked by `isWebBlockedApiRoute`) | 403; `adminAllowed` is not sent |
+| `POST /api/admin/allowed` | yes | none (blocked by `isWebBlockedApiRoute`) | 403; `adminAllowedAdd` is not sent |
+| `POST /api/admin/allowed/update` | yes | none (blocked by `isWebBlockedApiRoute`) | 403; `adminAllowedUpdate` is not sent |
+| `POST /api/admin/allowed/delete` | yes | none (blocked by `isWebBlockedApiRoute`) | 403; `adminAllowedDelete` is not sent |
 
-The account and admin routes call the same `AccountService` as the desktop IPC channels, so `assertAdmin` applies the same administrator rules; requests from the LAN page are still refused by `isWebBlockedApiRoute` (403) because account and admin management stay on the desktop, and these routes remain for the desktop's own backend client/self-tests. `E_FORBIDDEN` answers 403; `E_ACCOUNT*` and `E_CODE` answer 400 like the other client-fixable errors.
+The account and admin routes are rejected by `isWebBlockedApiRoute` before any RPC, so over HTTP no client reaches `AccountService`; the corresponding RPC methods in `main/services/backend.ts` remain for self-tests and the desktop's own backend client. `GET /api/account/status` is the only account route served over HTTP and never touches `AccountService`. `E_FORBIDDEN` answers 403; `E_ACCOUNT*` and `E_CODE` answer 400 like the other client-fixable errors.
 
 `import-image` and `save-mask` exist for the LAN page, which has picture bytes and no local path; the desktop Studio imports through IPC (`studioAssets.importImageFile`). Both store the file in the project's `assets/` folder (section 5).
 

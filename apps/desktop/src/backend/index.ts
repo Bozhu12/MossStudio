@@ -383,4 +383,13 @@ server.listen(requestedPort, host, () => {
   console.log(`[clover-backend] listening on ${host}:${port}`)
 })
 
+/** Stops the server this module started (tests and an orderly shutdown). */
+export async function closeBackend(): Promise<void> {
+  for (const client of clients) client.terminate()
+  await new Promise<void>((resolve) => {
+    server.closeAllConnections?.()
+    server.close(() => resolve())
+  })
+}
+
 process.on('disconnect', () => process.exit(0))
