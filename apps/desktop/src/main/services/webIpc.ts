@@ -1,7 +1,7 @@
 import { Events } from '@shared/channels'
 import { schemas } from '@shared/schemas'
 import type { ManagedHost } from '@shared/types'
-import { webControlAdaptersView, webSettingsPatch, webSettingsView } from '@shared/webPolicy'
+import { webControlAdaptersView, webMossInferDownloadView, webSettingsPatch, webSettingsView } from '@shared/webPolicy'
 import { codedError } from '../lib/codedError'
 import { emit } from '../lib/events'
 import { DENY_SOURCE_POLICY, resolveLocalPathStatus } from '../lib/localPath'
@@ -61,8 +61,10 @@ export async function webIpcInvoke(params: Record<string, unknown>): Promise<unk
       return webControlAdaptersView(listControlAdapters(DENY_SOURCE_POLICY))
     case 'onboardingStatus':
       return getOnboardingStatus(getSettings(), input['hostId'] as string | undefined, { web: true })
-    case 'mossInferDownloadState':
-      return getMossInferDownloadState()
+    case 'mossInferDownloadState': {
+      const state = getMossInferDownloadState()
+      return state ? webMossInferDownloadView(state) : state
+    }
     case 'projectSave': {
       const parsed = schemas.projectSave.parse(input)
       if (parsed.id && !parsed.expectedUpdatedAt) {

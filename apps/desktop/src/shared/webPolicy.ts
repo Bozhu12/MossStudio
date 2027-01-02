@@ -1,5 +1,14 @@
 import { Events } from './channels'
-import type { AdapterEntry, Catalog, ControlAdapterEntry, JobParams, JobRecord, ModelEntry, Settings } from './types'
+import type {
+  AdapterEntry,
+  Catalog,
+  ControlAdapterEntry,
+  JobParams,
+  JobRecord,
+  ModelEntry,
+  MossInferDownloadState,
+  Settings,
+} from './types'
 import { UI_SCALES } from './uiScale'
 
 /** Settings the LAN web page may change: look and feel only, never paths, engines, network or hosts. */
@@ -101,10 +110,41 @@ export function isWebEventChannel(channel: string): boolean {
   return WEB_EVENT_SET.has(channel)
 }
 
-const LOCAL_PATH_LIKE = /^(?:[A-Za-z]:[\\/]|\\\\|\/\/|\/)/
+const LOCAL_PATH_LIKE = /^(?:[A-Za-z]:[\\/]|\\\\|\/\/|\/|file:\/\/\/|~\/)/i
 
 function looksLikeLocalPath(value: string | undefined): boolean {
   return Boolean(value && LOCAL_PATH_LIKE.test(value))
+}
+
+/** A path-shaped substring inside free text (notes/errors): drive, UNC, URL, or POSIX home/system paths. */
+const PATH_TEXT_TOKEN =
+  /(?:file:\/\/[^\s，。；;、）)】\]'"]+|[A-Za-z]:[\\/][^\s，。；;、）)】\]'"]+|\\\\[^\s，。；;、）)】\]'"]+|\/\/[^\s，。；;、）)】\]'"]+|~\/[^\s，。；;、）)】\]'"]+|\/(?:Users|home|mnt|Volumes|var|opt|private|tmp)\/[^\s，。；;、）)】\]'"]+)/gi
+
+/** Removes local/UNC path fragments from a free-text note without changing the rest of the sentence. */
+export function stripPathLikeText(text: string): string {
+  const cleaned = text
+    .replace(PATH_TEXT_TOKEN, '')
+    .replace(/\s+([，。；、])/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+  return cleaned === text ? text : cleaned
+}
+
+function safeMissingFile(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  if (!value.includes('\\') && !value.includes('/')) return value
+  return value.split(/[\\/]/).filter(Boolean).pop() ?? value
+}
+
+/** Notes shown to the web page: fixed local-file copy when the entry uses a local path, otherwise path-free text. */
+function webModelNotes(model: ModelEntry): string | undefined {
+  if (model.notes === undefined) return undefined
+  if (model.localPath !== undefined) {
+    const folder = model.tags.includes('local-folder') || model.notes.includes('文件夹')
+    return folder ? '使用电脑上的本地文件夹，不复制、不移动。' : '使用电脑上的本地文件，不复制、不移动。'
+  }
+  const cleaned = stripPathLikeText(model.notes)
+  return cleaned ? cleaned : undefined
 }
 
 /** Drops every local/UNC path string inside a job's model snapshot, keeping names and ids. */
@@ -129,17 +169,52 @@ function webModelSnapshotView(value: unknown): unknown {
 /** A model entry without local disk paths: the web page only needs ids, names and install state. */
 export function webModelEntryView(model: ModelEntry): ModelEntry {
   const { localPath: _localPath, ...rest } = model
-  if (looksLikeLocalPath(rest.repo)) {
-    const { repo: _repo, ...withoutRepo } = rest
-    return withoutRepo as ModelEntry
+  const view: Record<string, unknown> = { ...rest }
+  if (looksLikeLocalPath(rest.repo)) delete view['repo']
+  const notes = webModelNotes(model)
+  if (notes === undefined) delete view['notes']
+  else view['notes'] = notes
+  if (view['missingFile'] !== undefined) {
+    const safe = safeMissingFile(view['missingFile'])
+    if (safe === undefined) delete view['missingFile']
+    else view['missingFile'] = safe
   }
-  return rest as ModelEntry
+  return view as unknown as ModelEntry
 }
 
-/** A LoRA entry without its local file path in repo: the web page still lists and selects it by id. */
+/** A LoRA entry without its local file path in repo and with path-free notes; it stays listed and selectable by id. */
 export function webAdapterEntryView(adapter: AdapterEntry): AdapterEntry {
-  if (!looksLikeLocalPath(adapter.repo)) return adapter
-  return { ...adapter, repo: adapter.name || adapter.id }
+  const repo = looksLikeLocalPath(adapter.repo) ? adapter.name || adapter.id : adapter.repo
+  const notes = adapter.notes === undefined ? undefined : stripPathLikeText(adapter.notes)
+  const nextNotes = notes === undefined || notes === '' ? undefined : notes
+  if (repo === adapter.repo && nextNotes === adapter.notes) return adapter
+  const view = { ...adapter, repo }
+  if (nextNotes === undefined) delete view.notes
+  else view.notes = nextNotes
+  return view
+}
+
+/** Only non-path engine install progress fields reach the browser; serverPath and free-text paths never do. */
+export function webMossInferDownloadView(state: MossInferDownloadState): MossInferDownloadState {
+  return {
+    channel: state.channel,
+    phase: state.phase,
+    bytes: state.bytes,
+    totalBytes: state.totalBytes,
+    percent: state.percent,
+    speedBps: state.speedBps,
+    ...(state.version !== undefined ? { version: state.version } : {}),
+    ...(state.releaseTag !== undefined ? { releaseTag: state.releaseTag } : {}),
+    ...(state.recommendedFlavour !== undefined ? { recommendedFlavour: state.recommendedFlavour } : {}),
+    ...(state.variant !== undefined ? { variant: state.variant } : {}),
+    ...(state.architecture !== undefined ? { architecture: state.architecture } : {}),
+    ...(state.packages !== undefined ? { packages: state.packages } : {}),
+    ...(state.step !== undefined ? { step: state.step } : {}),
+    ...(state.note !== undefined ? { note: stripPathLikeText(state.note) } : {}),
+    ...(state.error !== undefined ? { error: stripPathLikeText(state.error) } : {}),
+    ...(state.failedPhase !== undefined ? { failedPhase: state.failedPhase } : {}),
+    updatedAt: state.updatedAt,
+  }
 }
 
 export function webModelsView(models: readonly ModelEntry[]): ModelEntry[]
@@ -202,6 +277,9 @@ export function webEventPayload(channel: string, payload: unknown): { forward: f
   if (!WEB_EVENT_SET.has(channel)) return { forward: false }
   if (channel === Events.settingsChanged && payload && typeof payload === 'object') {
     return { forward: true, payload: webSettingsView(payload as Settings) }
+  }
+  if (channel === Events.mossInferDownload && payload && typeof payload === 'object') {
+    return { forward: true, payload: webMossInferDownloadView(payload as MossInferDownloadState) }
   }
   if (channel === Events.modelsChanged && payload && typeof payload === 'object' && !Array.isArray(payload)) {
     const record = payload as Record<string, unknown>

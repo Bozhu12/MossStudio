@@ -221,6 +221,122 @@ describe('web settings policy', () => {
     expect(JSON.stringify(adapters)).not.toMatch(/\\\\nas|C:\\|z\.safetensors/)
   })
 
+  it('scrubs local paths from model notes, missingFile and file URLs while keeping per-model metadata', () => {
+    const localModel = {
+      id: 'own-model',
+      name: 'Own Model',
+      provider: 'local',
+      repo: 'D:\\models\\own.safetensors',
+      revision: 'local',
+      role: 'full',
+      precision: '',
+      sizeBytes: 1,
+      license: '',
+      tags: ['local-file'],
+      notes: '使用电脑上的文件 D:\\models\\foo.safetensors，不复制、不移动。',
+      localPath: '/Users/me/models/own.safetensors',
+      missingFile: 'D:\\models\\missing\\own.safetensors',
+      installed: false,
+      installedBytes: 0,
+    }
+    const folderModel = {
+      ...localModel,
+      id: 'folder-model',
+      name: 'Folder Model',
+      tags: ['local-folder'],
+      notes: '使用本地文件夹 /home/me/models/folder 里的文件，不复制、不移动。',
+      missingFile: undefined,
+    }
+    const urlModel = {
+      ...localModel,
+      id: 'url-model',
+      name: 'URL Model',
+      tags: [],
+      localPath: undefined,
+      missingFile: undefined,
+      repo: 'file:///C:/models/url.safetensors',
+      notes: '来自 file:///C:/models/url.safetensors',
+    }
+    const view = webModelsView([localModel, folderModel, urlModel] as never)
+    expect(view.map((item) => item.id)).toEqual(['own-model', 'folder-model', 'url-model'])
+    expect(view[0]!.notes).toBe('使用电脑上的本地文件，不复制、不移动。')
+    expect(view[1]!.notes).toBe('使用电脑上的本地文件夹，不复制、不移动。')
+    expect(view[0]!.missingFile).toBe('own.safetensors')
+    expect(view[0]!.localPath).toBeUndefined()
+    expect(view[2]!.repo).toBeUndefined()
+    expect(view[2]!.notes).not.toContain('file:///')
+    const text = JSON.stringify(view)
+    expect(text).not.toMatch(/D:\\|\/Users\/|\\\\nas|file:\/\/\//i)
+    expect(text).not.toContain('foo.safetensors')
+    expect(text).not.toContain('/home/me')
+  })
+
+  it('scrubs path-like adapter notes while keeping id, name and repo display fallback', () => {
+    const catalogView = webModelsView({
+      updatedAt: '',
+      source: 'builtin',
+      bundles: [],
+      models: [],
+      adapters: [
+        {
+          id: 'lora-own',
+          name: 'Own LoRA',
+          provider: 'local',
+          repo: 'D:\\loras\\own.safetensors',
+          revision: 'local',
+          kind: 'lora',
+          license: 'local',
+          files: ['own.safetensors'],
+          sizeBytes: 1,
+          tags: [],
+          notes: '训练输出在 D:\\train\\out\\own.safetensors',
+          installed: true,
+          installedBytes: 1,
+        },
+      ],
+    } as Catalog)
+    expect(catalogView.adapters[0]).toMatchObject({ id: 'lora-own', name: 'Own LoRA', repo: 'Own LoRA' })
+    expect(JSON.stringify(catalogView)).not.toMatch(/D:\\/)
+    expect(catalogView.adapters[0]!.notes).not.toContain('own.safetensors')
+  })
+
+  it('projects mossInferDownload events to non-path progress fields only', () => {
+    const state = {
+      channel: 'stable',
+      phase: 'downloading',
+      bytes: 10,
+      totalBytes: 100,
+      percent: 10,
+      speedBps: 5,
+      version: 'v2.4.0',
+      serverPath: 'D:\\MossStudioData\\mossinfer\\moss-server.exe',
+      step: { index: 0, count: 2, packageId: 'cu13' },
+      note: '输出到 D:\\Models\\x',
+      error: '失败 file:///C:/x',
+      failedPhase: 'downloading',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    }
+    const event = webEventPayload(Events.mossInferDownload, state)
+    expect(event.forward).toBe(true)
+    if (event.forward) {
+      const payload = event.payload as Record<string, unknown>
+      expect('serverPath' in payload).toBe(false)
+      expect(payload).toMatchObject({
+        phase: 'downloading',
+        bytes: 10,
+        totalBytes: 100,
+        percent: 10,
+        speedBps: 5,
+        version: 'v2.4.0',
+        step: { index: 0, count: 2, packageId: 'cu13' },
+        failedPhase: 'downloading',
+      })
+      const text = JSON.stringify(payload)
+      expect(text).not.toContain('serverPath')
+      expect(text).not.toMatch(/D:\\|file:\/\/\//i)
+    }
+  })
+
   it('strips raw scanner paths from modelsChanged events', () => {
     const event = webEventPayload(Events.modelsChanged, {
       reason: 'register',
