@@ -25,6 +25,8 @@ export function readEntryToken(win: EntryWindow = window): string {
     dirty = true
   }
   if (dirty) {
+    // A legacy query link lands on the Studio page too, never on an empty hash.
+    if (!url.hash) url.hash = '#/studio'
     const query = url.searchParams.toString()
     win.history.replaceState(null, '', url.pathname + (query ? `?${query}` : '') + url.hash)
   }

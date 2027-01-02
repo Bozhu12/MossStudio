@@ -18,6 +18,7 @@ describe('web entry access code', () => {
     expect(readEntryToken(window)).toBe('secret123')
     expect(window.sessionStorage.getItem(WEB_TOKEN_KEY)).toBe('secret123')
     expect(window.location.search).toBe('?keep=1')
+    expect(window.location.hash).toBe('#/studio')
     expect(window.location.href).not.toContain('secret123')
     expect(spy).toHaveBeenCalledTimes(1)
     expect(String(spy.mock.calls[0]?.[2])).not.toContain('secret123')
