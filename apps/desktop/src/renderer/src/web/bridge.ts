@@ -55,7 +55,9 @@ function ensureRandomUUID(): void {
   } catch {
     try {
       Object.defineProperty(Object.getPrototypeOf(source), 'randomUUID', { value: make, configurable: true })
-    } catch {}
+    } catch {
+      // already defined or frozen
+    }
   }
 }
 ensureRandomUUID()
@@ -136,7 +138,9 @@ export function installWebBridge({ token, origin, onUnauthorized }: WebBridgeOpt
     for (const listener of listeners.get(channel) ?? []) {
       try {
         listener(payload)
-      } catch {}
+      } catch {
+        // one bad listener must not stop the others
+      }
     }
   }
 
@@ -377,7 +381,9 @@ export function installWebBridge({ token, origin, onUnauthorized }: WebBridgeOpt
           if (stopped || opened || generation !== connectGeneration) return
           try {
             ws.close()
-          } catch {}
+          } catch {
+            // already closed
+          }
           scheduleReconnect()
         }, 10_000)
         ws.onopen = () => {
@@ -391,7 +397,9 @@ export function installWebBridge({ token, origin, onUnauthorized }: WebBridgeOpt
             if (message.type !== 'event' || !message.channel) return
             if (activeResync) activeResync.buffer.push({ channel: message.channel, payload: message.payload })
             else dispatchEvent(message.channel, message.payload)
-          } catch {}
+          } catch {
+            // ignore malformed frames
+          }
         }
         ws.onclose = () => {
           clearHandshake()
