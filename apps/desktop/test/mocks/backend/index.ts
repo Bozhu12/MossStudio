@@ -1232,9 +1232,7 @@ function defaultHandlers(): Map<string, Handler> {
       copyAssetsFrom?: string
     }
     const existing = state.projects.find((project) => project.id === input.id)
-    if (input.id && input.expectedUpdatedAt === undefined) {
-      throw new MockIpcError('E_PROJECT_CONFLICT', '保存已有项目必须携带版本，请重新载入后再保存')
-    }
+    // Like saveProject in main: check the optimistic lock only when the caller sends expectedUpdatedAt.
     if (input.id && input.expectedUpdatedAt !== undefined) {
       if (!existing || existing.updatedAt !== input.expectedUpdatedAt) {
         throw new MockIpcError('E_PROJECT_CONFLICT', '项目已在其他窗口被修改，请重新载入后再保存')
