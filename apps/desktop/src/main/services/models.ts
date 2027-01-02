@@ -880,12 +880,19 @@ export async function getCatalog(
       })),
   ]
   const adaptersWithMeta = await Promise.all(
-    adapters.map(async (adapter) =>
-      mergeLoraMeta(
+    adapters.map(async (adapter) => {
+      const merged = await mergeLoraMeta(
         adapter,
         adapter.provider === 'local' ? ((await resolveAdapterFile(settings, adapter.id, policy)) ?? undefined) : undefined,
-      ),
-    ),
+      )
+      if (adapter.provider === 'local') return merged
+      // HF catalog notes are public repository text: a personal LoRA profile note must not overwrite them here.
+      if (adapter.notes === undefined) {
+        const { notes: _notes, ...rest } = merged as typeof merged & { notes?: string }
+        return rest as typeof merged
+      }
+      return { ...merged, notes: adapter.notes }
+    }),
   )
   const catalog: Catalog = {
     updatedAt: raw.updated_at ?? new Date().toISOString(),
