@@ -138,6 +138,14 @@ describe('galleryDetail', () => {
     })
   })
 
+  it('ignores a sidecar that is a link to another file', async () => {
+    const file = put(join(outputs(), 'linked-sidecar.png'), png(2, 2))
+    const secret = put(join(external(), 'secret.json'), JSON.stringify({ prompt: 'from elsewhere' }))
+    symlinkSync(secret, `${file}.json`)
+    const detail = await gallery.galleryDetail(file)
+    expect(detail.prompt).toBeUndefined()
+  })
+
   it('falls back to the sidecar next to the stem and alternative keys', async () => {
     const file = put(join(outputs(), 'b.jpg'), 'jpeg')
     put(join(outputs(), 'b.json'), JSON.stringify({ parameters: 'steps: 4', 'Negative prompt': 'n', Seed: 'abc' }))

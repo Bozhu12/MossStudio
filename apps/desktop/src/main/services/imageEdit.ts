@@ -136,7 +136,12 @@ export async function runImageEdit(
   const { c, key, guard } = connection(input.channelId, input.revision, approval ? (approval.source ?? true) : false)
   const checkProject = async () => {
     signal?.throwIfAborted()
-    const dir = projectAssetsDir(input.projectId)
+    let dir: string
+    try {
+      dir = projectAssetsDir(input.projectId)
+    } catch {
+      throw new Error('项目位置已改变，请重新打开项目')
+    }
     const doc = join(dirname(dir), 'project.json')
     // The data root itself may be a link (MOSSSTUDIO_DATA, a Windows junction); nothing below it may be.
     const root = projectsRootDir(),

@@ -55,6 +55,15 @@ const inputPath = z
   .max(4096)
   .refine((value) => value.trim().length > 0, '图片路径不能为空')
   .regex(/^[^\0]*$/, '图片路径不能包含 NUL')
+  .refine(
+    (value) => !value.startsWith('\\\\') && !value.startsWith('//') && !/^\\\?\?\\/.test(value) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(value),
+    '图片路径不能是网络位置',
+  )
+const controlAdapterPath = z
+  .string()
+  .max(4096)
+  .refine((value) => value.trim().length > 0, '控制适配器路径不能为空')
+  .regex(/^[^\0]*$/, '控制适配器路径不能包含 NUL')
 const unitInterval = (label: string) => z.number().min(0, `${label}需在 0 到 1 之间`).max(1, `${label}需在 0 到 1 之间`)
 
 /** The pictures a canvas takes in, as links to other canvases (see CanvasInputs). */
@@ -109,7 +118,7 @@ export const jobInputsSchema = z
     mask: z.object({ path: inputPath }).optional(),
     control: z
       .object({
-        adapter: inputPath,
+        adapter: controlAdapterPath,
         loraStrength: z.number().min(-10).max(10).optional(),
         images: z
           .array(
@@ -1115,6 +1124,13 @@ export const schemas = {
     page: z.number().int().min(1).max(9999).optional(),
     /** Mask files the window's undo history still holds: a save must not prune them. */
     keepMasks: z.array(z.string().min(1).max(4096)).max(2000).optional(),
+    /** The updatedAt the window read; a new value on disk means another window saved first. */
+    expectedUpdatedAt: z.string().max(64).optional(),
+    /** Save a new project as a 副本: copy this project's assets and remap its asset paths. */
+    copyAssetsFrom: z
+      .string()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/)
+      .optional(),
   }),
 
   caseSave: z.object({
