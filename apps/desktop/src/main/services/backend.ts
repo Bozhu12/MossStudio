@@ -42,7 +42,7 @@ function handleRpc(source: UtilityProcess, message: Record<string, unknown>): vo
       if (method === 'startEngineJob') {
         // LoRA ids are resolved and image inputs validated (paths, limits, engine support).
         const input = (params['input'] ?? params) as Record<string, unknown>
-        const web = params['web'] === true
+        const web = params['web'] !== false
         const started = await startRequestedEngineJob(input, { web })
         respond(web ? webJobView(started) : started)
       } else if (method === 'importImage') {

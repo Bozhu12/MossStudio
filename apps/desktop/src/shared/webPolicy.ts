@@ -1,5 +1,5 @@
 import { Events } from './channels'
-import type { Catalog, ControlAdapterEntry, JobParams, JobRecord, ModelEntry, Settings } from './types'
+import type { AdapterEntry, Catalog, ControlAdapterEntry, JobParams, JobRecord, ModelEntry, Settings } from './types'
 import { UI_SCALES } from './uiScale'
 
 /** Settings the LAN web page may change: look and feel only, never paths, engines, network or hosts. */
@@ -136,6 +136,12 @@ export function webModelEntryView(model: ModelEntry): ModelEntry {
   return rest as ModelEntry
 }
 
+/** A LoRA entry without its local file path in repo: the web page still lists and selects it by id. */
+export function webAdapterEntryView(adapter: AdapterEntry): AdapterEntry {
+  if (!looksLikeLocalPath(adapter.repo)) return adapter
+  return { ...adapter, repo: adapter.name || adapter.id }
+}
+
 export function webModelsView(models: readonly ModelEntry[]): ModelEntry[]
 export function webModelsView(catalog: Catalog): Catalog
 export function webModelsView(input: Catalog | readonly ModelEntry[]): Catalog | ModelEntry[] {
@@ -144,14 +150,15 @@ export function webModelsView(input: Catalog | readonly ModelEntry[]): Catalog |
   return {
     ...catalog,
     models: catalog.models.map(webModelEntryView),
-    // Local/network LoRAs keep their path in repo; the web page filters them out instead of receiving a path.
-    adapters: catalog.adapters.filter((adapter) => !looksLikeLocalPath(adapter.repo)),
+    // Keep every adapter the source policy already allowed (unsafe network ones were dropped in getCatalog);
+    // only replace a local/UNC repo with the display name so no path string reaches the web page.
+    adapters: catalog.adapters.map(webAdapterEntryView),
   }
 }
 
-/** Only relative/bare control adapter names survive; registered or shared desktop paths never reach the web page. */
+/** Control adapters without their local file path: id, name and controlKinds are enough to pick and submit by id. */
 export function webControlAdaptersView(adapters: readonly ControlAdapterEntry[]): ControlAdapterEntry[] {
-  return adapters.filter((adapter) => !looksLikeLocalPath(adapter.path))
+  return adapters.map(({ path: _path, ...rest }) => rest as ControlAdapterEntry)
 }
 
 function cleanParamPaths(params: JobParams): JobParams {
@@ -195,6 +202,14 @@ export function webEventPayload(channel: string, payload: unknown): { forward: f
   if (!WEB_EVENT_SET.has(channel)) return { forward: false }
   if (channel === Events.settingsChanged && payload && typeof payload === 'object') {
     return { forward: true, payload: webSettingsView(payload as Settings) }
+  }
+  if (channel === Events.modelsChanged && payload && typeof payload === 'object' && !Array.isArray(payload)) {
+    const record = payload as Record<string, unknown>
+    const out: Record<string, unknown> = {}
+    for (const key of ['reason', 'id', 'added', 'updated', 'removed'] as const) if (record[key] !== undefined) out[key] = record[key]
+    // missing entries are raw local paths from the scanner: report only how many, never the paths.
+    if (Array.isArray(record['missing'])) out['missingCount'] = record['missing'].length
+    return { forward: true, payload: out }
   }
   if (channel === Events.job && payload && typeof payload === 'object') {
     const record = payload as Record<string, unknown>

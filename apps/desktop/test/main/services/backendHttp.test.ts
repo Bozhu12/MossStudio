@@ -191,7 +191,9 @@ describe('backend HTTP account route guard', () => {
     const modelsText = await modelsResponse.text()
     expect(modelsText).not.toMatch(/C:\\|D:\\|\\\\nas/i)
     expect(modelsText).toContain('lora-hf')
-    expect(modelsText).not.toContain('lora-net')
+    // Safe LoRA entries remain (submitted by id); the network adapter's repo is replaced by its display name.
+    expect(modelsText).toContain('lora-net')
+    expect(modelsText).toContain('LoRA Net')
     const jobsResponse = await fetch('http://127.0.0.1:' + port + '/api/jobs', { headers })
     expect(jobsResponse.status).toBe(200)
     const jobsText = await jobsResponse.text()

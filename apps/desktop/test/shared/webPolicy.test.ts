@@ -157,22 +157,82 @@ describe('web settings policy', () => {
     }
   })
 
-  it('projects model entries and control adapters without local or UNC paths', () => {
+  it('keeps safe local LoRAs in the catalog and projects only their repo path away', () => {
+    const catalogView = webModelsView({
+      updatedAt: '',
+      source: 'builtin',
+      bundles: [],
+      models: [],
+      adapters: [
+        {
+          id: 'lora-local',
+          name: 'Local LoRA',
+          provider: 'local',
+          repo: 'D:\\models\\local.safetensors',
+          revision: 'local',
+          kind: 'lora',
+          license: 'local',
+          files: [],
+          sizeBytes: 1,
+          tags: [],
+          installed: true,
+          installedBytes: 1,
+        },
+        {
+          id: 'lora-net',
+          name: 'Network LoRA',
+          provider: 'local',
+          repo: '\\\\nas\\share\\lora.safetensors',
+          revision: 'local',
+          kind: 'lora',
+          license: 'local',
+          files: [],
+          sizeBytes: 1,
+          tags: [],
+          installed: true,
+          installedBytes: 1,
+        },
+      ],
+    } as never)
+    // Entries stay (the web page resolves LoRAs by id); only the path-like repo is replaced with the display name.
+    expect(catalogView.adapters.map((item) => item.id)).toEqual(['lora-local', 'lora-net'])
+    expect(catalogView.adapters[0]!.repo).toBe('Local LoRA')
+    expect(catalogView.adapters[1]!.repo).toBe('Network LoRA')
+    expect(catalogView.adapters[0]!.installed).toBe(true)
+    expect(JSON.stringify(catalogView)).not.toMatch(/D:\\|\\\\nas/)
     const models = webModelsView([
       { id: 'm1', name: 'Base', provider: 'local', repo: 'org/repo', localPath: 'D:\\models\\base' } as never,
-      { id: 'm2', name: 'Shared', provider: 'local', repo: '\\\\nas\\share\\m2', localPath: '\\\\nas\\share\\m2' } as never,
     ])
     expect(models[0]).toMatchObject({ id: 'm1', name: 'Base' })
     expect(models[0]!.localPath).toBeUndefined()
     expect(JSON.stringify(models)).not.toContain('D:\\')
-    expect(JSON.stringify(models)).not.toContain('\\\\nas')
+  })
+
+  it('keeps control adapter entries with their metadata and removes every path field', () => {
     const adapters = webControlAdaptersView([
-      { id: 'a', path: '\\\\nas\\ctrl\\x.safetensors' },
-      { id: 'b', path: 'C:\\models\\y.safetensors' },
-      { id: 'c', path: 'z.safetensors' },
+      { id: 'a', name: 'Depth', path: '\\\\nas\\ctrl\\x.safetensors', controlKinds: ['depth'], sizeBytes: 3, addedAt: '' },
+      { id: 'b', name: 'Canny', path: 'C:\\models\\y.safetensors', controlKinds: ['canny'], sizeBytes: 4, addedAt: '' },
+      { id: 'c', name: 'Pose', path: 'z.safetensors', controlKinds: ['pose'], sizeBytes: 5, addedAt: '' },
     ] as never)
-    expect(adapters.map((item) => item.id)).toEqual(['c'])
-    expect(JSON.stringify(adapters)).not.toMatch(/\\\\nas|C:\\/)
+    expect(adapters.map((item) => item.id)).toEqual(['a', 'b', 'c'])
+    expect(adapters.map((item) => item.name)).toEqual(['Depth', 'Canny', 'Pose'])
+    expect(adapters.map((item) => item.controlKinds)).toEqual([['depth'], ['canny'], ['pose']])
+    for (const entry of adapters) expect('path' in entry).toBe(false)
+    expect(JSON.stringify(adapters)).not.toMatch(/\\\\nas|C:\\|z\.safetensors/)
+  })
+
+  it('strips raw scanner paths from modelsChanged events', () => {
+    const event = webEventPayload(Events.modelsChanged, {
+      reason: 'register',
+      added: 1,
+      ids: ['x'],
+      missing: ['C:\\models\\a.safetensors', '\\\\nas\\share\\b.safetensors'],
+    })
+    expect(event.forward).toBe(true)
+    if (event.forward) {
+      expect(JSON.stringify(event.payload)).not.toMatch(/C:\\|\\\\nas/)
+      expect(event.payload).toMatchObject({ reason: 'register', added: 1, missingCount: 2 })
+    }
   })
 
   it('projects jobs and job events without model snapshot, adapter or control paths', () => {
