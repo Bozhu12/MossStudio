@@ -1,8 +1,8 @@
 /**
  * Email-code login and the admin page: logging in with a code from the
  * (mocked) main process, the local owner opening admin settings without
- * logging in, and the admin tabs for users, system config (secrets masked,
- * blank keeps the stored value) and guide content with its local image.
+ * logging in, and the admin tabs for users and system config (secrets masked,
+ * blank keeps the stored value).
  */
 import { describe, expect, it } from 'vitest'
 import type { Page } from 'playwright-core'
@@ -32,8 +32,9 @@ describe('account login and admin', () => {
     expect(await page.getByText('登录暂不可用，请联系管理员').isVisible()).toBe(true)
     expect(await page.getByText(/尚未完成发件配置/).count()).toBe(0)
     expect(await page.getByRole('button', { name: '去配置' }).count()).toBe(0)
-    expect(await page.locator('[data-login-guide-title]').textContent()).toContain('登录与首次出片引导')
-    expect(await page.locator('[data-login-guide-image]').isVisible()).toBe(true)
+    // No onboarding guide card on the login screen: it stays one compact form.
+    expect(await page.locator('[data-login-guide]').count()).toBe(0)
+    expect(await page.getByText('新手指引').count()).toBe(0)
 
     await page.getByLabel('邮箱').fill('friend@example.com')
     await page.getByRole('button', { name: '发送验证码' }).click()
@@ -209,7 +210,7 @@ describe('account login and admin', () => {
       .toBe('active')
   })
 
-  it('shows users, edits masked config and edits guide content with its local image', async () => {
+  it('shows users and edits masked config, with only a collapsed guide restore section', async () => {
     const page = await app.open({ scenario: 'ready', route: '/admin', theme: 'light' })
     await expect.poll(() => page.getByRole('heading', { name: '管理' }).isVisible()).toBe(true)
 
@@ -256,13 +257,15 @@ describe('account login and admin', () => {
     expect(await passInput.inputValue()).toBe('')
     await app.screenshot('admin-config-light')
 
-    // Guide content: preview the local image, edit, create and replace the image.
-    await page.getByRole('tab', { name: '引导内容' }).click()
-    await expect.poll(() => page.getByLabel('标题').isVisible()).toBe(true)
-    expect(await page.getByLabel('标题').inputValue()).toBe('登录与首次出片引导')
-    expect(await page.getByAltText('引导图预览').isVisible()).toBe(true)
-    expect(await page.getByText(/1080 × 5189/).isVisible()).toBe(true)
+    // No guide tab and no editor until the default-collapsed restore section is opened.
+    expect(await page.getByRole('tab', { name: '引导内容' }).count()).toBe(0)
+    expect(await page.getByLabel('标题').count()).toBe(0)
+    expect(await page.getByRole('button', { name: '展开引导内容' }).isVisible()).toBe(true)
+    await page.getByRole('button', { name: '展开引导内容' }).click()
+    await expect.poll(() => page.getByLabel('标题').inputValue()).toBe('登录与首次出片引导')
+    expect(await page.getByRole('switch', { name: '启用引导内容' }).getAttribute('aria-checked')).toBe('false')
 
+    // The hidden restore section still edits, creates and uploads guide pictures.
     await page.getByLabel('标题').fill('新引导标题')
     await page.getByRole('button', { name: '保存', exact: true }).click()
     await expect.poll(() => app.calls('admin:guide-save').then((calls) => calls.length)).toBe(1)
@@ -283,10 +286,69 @@ describe('account login and admin', () => {
     expect(await page.evaluate(() => (window.__mock.state.account as MockAccountState).guide[1]?.imagePath)).toBeTruthy()
     await expect.poll(() => page.getByText('已有引导图，重新上传会替换').isVisible()).toBe(true)
     await expect.poll(() => page.getByAltText('引导图预览').isVisible()).toBe(true)
-    await app.screenshot('admin-guide-light')
+
+    await app.screenshot('admin-guide-restore-light')
+    await page.getByRole('button', { name: '收起引导内容' }).click()
+    expect(await page.getByLabel('标题').count()).toBe(0)
 
     // The rail opens the admin page too.
     await rail(page).getByRole('button', { name: '管理' }).click()
     await expect.poll(() => page.getByRole('heading', { name: '管理' }).isVisible()).toBe(true)
+  })
+  it('keeps the login page free of the guide by default and restores it from the hidden admin section', async () => {
+    const page = await app.open({ scenario: 'signedOut', route: '/studio', theme: 'light' })
+    await expect.poll(() => page.getByRole('heading', { name: '登录 MossStudio' }).isVisible()).toBe(true)
+    expect(await page.locator('[data-login-guide]').count()).toBe(0)
+
+    await page.getByRole('button', { name: '本机管理设置' }).click()
+    await expect.poll(() => page.getByRole('heading', { name: '管理' }).isVisible()).toBe(true)
+    await page.getByRole('tab', { name: '系统配置' }).click()
+    await expect.poll(() => page.getByText('引导内容（已停用）').isVisible()).toBe(true)
+    expect(await page.getByLabel('标题').count()).toBe(0)
+    await page.getByRole('button', { name: '展开引导内容' }).click()
+    await expect.poll(() => page.getByLabel('标题').inputValue()).toBe('登录与首次出片引导')
+    const toggle = page.getByRole('switch', { name: '启用引导内容' })
+    expect(await toggle.getAttribute('aria-checked')).toBe('false')
+    await toggle.click()
+    expect(await toggle.getAttribute('aria-checked')).toBe('true')
+    await page.getByLabel('标题').fill('恢复的引导')
+    await page.getByRole('button', { name: '保存', exact: true }).click()
+    await expect.poll(() => page.evaluate(() => (window.__mock.state.account as MockAccountState).guide[0]?.enabled)).toBe(true)
+    await expect.poll(() => page.evaluate(() => (window.__mock.state.account as MockAccountState).guide[0]?.title)).toBe('恢复的引导')
+    await expect.poll(() => page.getByText('引导内容（已启用 1 条）').isVisible()).toBe(true)
+
+    await page.getByRole('button', { name: '返回登录' }).click()
+    await expect.poll(() => page.getByRole('heading', { name: '登录 MossStudio' }).isVisible()).toBe(true)
+    await expect.poll(() => page.locator('[data-login-guide-title]').textContent()).toContain('恢复的引导')
+  })
+  it('opens a fresh install on Login without a guide, then 本机使用（免登录） lands on the Studio without any wizard', async () => {
+    const page = await app.open({ scenario: 'firstRun', route: '/studio', theme: 'light', defer: true })
+    await page.evaluate(() => {
+      // Fresh data root: no account session, default guide disabled, diagnostics consent still unanswered, onboarding pending.
+      window.__mock.state.account.session = {
+        authenticated: false,
+        email: null,
+        isAdmin: true,
+        owner: true,
+        projectId: null,
+        machineCode: '',
+        configError: null,
+      }
+      window.__mock.state.settings.diagnosticsConsentAsked = false
+    })
+    await app.start()
+    await expect.poll(() => page.getByRole('heading', { name: '登录 MossStudio' }).isVisible()).toBe(true)
+    expect(await page.getByRole('button', { name: '本机使用（免登录）' }).isVisible()).toBe(true)
+    expect(await page.locator('[data-login-guide]').count()).toBe(0)
+    expect(await page.getByText('新手指引').count()).toBe(0)
+
+    await page.getByRole('button', { name: '本机使用（免登录）' }).click()
+    // The desktop's own first-launch diagnostics consent may appear, but never the onboarding guide or wizard.
+    await expect.poll(() => page.getByText('帮助我们改进 MossStudio').isVisible(), { timeout: 8_000 }).toBe(true)
+    await page.getByRole('button', { name: '全部关闭' }).click()
+    await expect.poll(() => rail(page).isVisible(), { timeout: 8_000 }).toBe(true)
+    expect(await page.locator('[data-project-switcher]').isVisible()).toBe(true)
+    expect(await page.evaluate(() => window.location.hash)).not.toContain('/setup')
+    expect(await page.locator('[data-login-guide]').count()).toBe(0)
   })
 })

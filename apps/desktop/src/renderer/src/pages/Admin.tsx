@@ -20,15 +20,15 @@ import {
   PageScroll,
   Pill,
   Row,
-  Section,
   Switch,
+  Section,
   Tabs,
   Textarea,
   useToast,
 } from '../components/ui'
 import { Notice } from '../components/common/Notice'
 
-type AdminTab = 'users' | 'config' | 'guide'
+type AdminTab = 'users' | 'config'
 
 function errorText(caught: unknown): string {
   return caught instanceof Error ? caught.message : String(caught)
@@ -319,6 +319,8 @@ function UsersTab(): React.JSX.Element {
 
 function ConfigTab(): React.JSX.Element {
   const toast = useToast()
+  const [guideOpen, setGuideOpen] = useState(false)
+  const [guide, setGuide] = useState<AdminGuideRecord[] | null>(null)
   const [entries, setEntries] = useState<AdminConfigEntry[] | null>(null)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState<string | null>(null)
@@ -327,7 +329,9 @@ function ConfigTab(): React.JSX.Element {
   const load = useCallback(async () => {
     setError(null)
     try {
-      setEntries(await call<AdminConfigEntry[]>(Ipc.adminConfig))
+      const [config, records] = await Promise.all([call<AdminConfigEntry[]>(Ipc.adminConfig), call<AdminGuideRecord[]>(Ipc.adminGuide)])
+      setEntries(config)
+      setGuide(records)
     } catch (caught) {
       setError(errorText(caught))
     }
@@ -358,81 +362,105 @@ function ConfigTab(): React.JSX.Element {
   }
 
   return (
-    <Section
-      title="系统配置"
-      description="读写本机账号数据库里的系统配置，改完立即生效。敏感项只显示掩码，输入框留空表示保持原值。"
-      actions={
-        <IconButton label="刷新配置" onClick={() => void load()}>
-          <RefreshCw className="size-4" strokeWidth={1.6} aria-hidden="true" />
-        </IconButton>
-      }
-    >
-      {error ? (
-        <Notice
-          tone="danger"
-          action={
-            <Button size="xs" onClick={() => void load()}>
-              重试
-            </Button>
-          }
-        >
-          {error}
-        </Notice>
-      ) : null}
-      {!entries && !error ? <LoadingRow label="正在读取系统配置…" /> : null}
-      {entries ? (
+    <>
+      <Section
+        title="系统配置"
+        description="读写本机账号数据库里的系统配置，改完立即生效。敏感项只显示掩码，输入框留空表示保持原值。"
+        actions={
+          <IconButton label="刷新配置" onClick={() => void load()}>
+            <RefreshCw className="size-4" strokeWidth={1.6} aria-hidden="true" />
+          </IconButton>
+        }
+      >
+        {error ? (
+          <Notice
+            tone="danger"
+            action={
+              <Button size="xs" onClick={() => void load()}>
+                重试
+              </Button>
+            }
+          >
+            {error}
+          </Notice>
+        ) : null}
+        {!entries && !error ? <LoadingRow label="正在读取系统配置…" /> : null}
+        {entries ? (
+          <Group>
+            {entries.map((entry) => {
+              const draft = drafts[entry.key]
+              const value = draft ?? (entry.sensitive ? '' : entry.value)
+              const placeholder = entry.sensitive
+                ? entry.configured
+                  ? `已配置（${entry.maskedValue ?? '••••••'}），留空保持不变`
+                  : '未配置'
+                : entry.configured
+                  ? entry.value
+                  : '未配置'
+              return (
+                <Row
+                  key={entry.key}
+                  title={
+                    <span className="flex items-center gap-2">
+                      {entry.key}
+                      {entry.sensitive ? <Pill tone="neutral">敏感</Pill> : null}
+                      {!entry.configured ? <Pill tone="warn">未配置</Pill> : null}
+                    </span>
+                  }
+                  description={entry.description || undefined}
+                >
+                  <div className="flex items-center gap-2">
+                    <Input
+                      className="w-56"
+                      type={entry.sensitive ? 'password' : 'text'}
+                      aria-label={`${entry.key} 的值`}
+                      value={value}
+                      placeholder={placeholder}
+                      onChange={(event) => setDrafts((previous) => ({ ...previous, [entry.key]: event.target.value }))}
+                    />
+                    <Button
+                      size="sm"
+                      tone="secondary"
+                      aria-label={`保存 ${entry.key}`}
+                      disabled={saving === entry.key}
+                      onClick={() => void save(entry)}
+                    >
+                      {saving === entry.key ? '正在保存…' : '保存'}
+                    </Button>
+                  </div>
+                </Row>
+              )
+            })}
+          </Group>
+        ) : null}
+      </Section>
+      <Section
+        title={
+          guide === null
+            ? '引导内容'
+            : guide.some((record) => record.enabled)
+              ? `引导内容（已启用 ${guide.filter((record) => record.enabled).length} 条）`
+              : '引导内容（已停用）'
+        }
+        description="登录页默认不再显示引导内容；需要恢复时展开这里，启用或编辑一条引导。"
+      >
         <Group>
-          {entries.map((entry) => {
-            const draft = drafts[entry.key]
-            const value = draft ?? (entry.sensitive ? '' : entry.value)
-            const placeholder = entry.sensitive
-              ? entry.configured
-                ? `已配置（${entry.maskedValue ?? '••••••'}），留空保持不变`
-                : '未配置'
-              : entry.configured
-                ? entry.value
-                : '未配置'
-            return (
-              <Row
-                key={entry.key}
-                title={
-                  <span className="flex items-center gap-2">
-                    {entry.key}
-                    {entry.sensitive ? <Pill tone="neutral">敏感</Pill> : null}
-                    {!entry.configured ? <Pill tone="warn">未配置</Pill> : null}
-                  </span>
-                }
-                description={entry.description || undefined}
-              >
-                <div className="flex items-center gap-2">
-                  <Input
-                    className="w-56"
-                    type={entry.sensitive ? 'password' : 'text'}
-                    aria-label={`${entry.key} 的值`}
-                    value={value}
-                    placeholder={placeholder}
-                    onChange={(event) => setDrafts((previous) => ({ ...previous, [entry.key]: event.target.value }))}
-                  />
-                  <Button
-                    size="sm"
-                    tone="secondary"
-                    aria-label={`保存 ${entry.key}`}
-                    disabled={saving === entry.key}
-                    onClick={() => void save(entry)}
-                  >
-                    {saving === entry.key ? '正在保存…' : '保存'}
-                  </Button>
-                </div>
-              </Row>
-            )
-          })}
+          <div className="flex flex-col gap-3 p-4">
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-ui text-ink-2">引导默认关闭，不会出现在登录页；展开后可重新启用并编辑。</span>
+              <Button size="sm" tone="secondary" aria-expanded={guideOpen} onClick={() => setGuideOpen((open) => !open)}>
+                {guideOpen ? '收起引导内容' : '展开引导内容'}
+              </Button>
+            </div>
+            {guideOpen ? <GuideTab onRecordsChange={setGuide} /> : null}
+          </div>
         </Group>
-      ) : null}
-    </Section>
+      </Section>
+    </>
   )
 }
 
-function GuideTab(): React.JSX.Element {
+function GuideTab({ onRecordsChange }: { onRecordsChange?: (records: AdminGuideRecord[]) => void }): React.JSX.Element {
   const toast = useToast()
   const [records, setRecords] = useState<AdminGuideRecord[] | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -457,12 +485,13 @@ function GuideTab(): React.JSX.Element {
     try {
       const list = await call<AdminGuideRecord[]>(Ipc.adminGuide)
       setRecords(list)
+      onRecordsChange?.(list)
       const preferred = list.find((record) => record.recordId === selectedRef.current) ?? list[0] ?? null
       choose(preferred)
     } catch (caught) {
       setError(errorText(caught))
     }
-  }, [choose])
+  }, [choose, onRecordsChange])
 
   useEffect(() => {
     void load()
@@ -480,11 +509,11 @@ function GuideTab(): React.JSX.Element {
         description,
         enabled,
       })
-      setRecords((previous) => {
-        const list = previous ?? []
-        const exists = list.some((record) => record.recordId === saved.recordId)
-        return exists ? list.map((record) => (record.recordId === saved.recordId ? saved : record)) : [...list, saved]
-      })
+      const current = records ?? []
+      const exists = current.some((record) => record.recordId === saved.recordId)
+      const list = exists ? current.map((record) => (record.recordId === saved.recordId ? saved : record)) : [...current, saved]
+      setRecords(list)
+      onRecordsChange?.(list)
       setSelectedId(saved.recordId)
       selectedRef.current = saved.recordId
       toast.push('引导内容已保存', 'success')
@@ -503,7 +532,9 @@ function GuideTab(): React.JSX.Element {
       if (!path) return
       setUploading(true)
       const updated = await call<AdminGuideRecord>(Ipc.adminGuideUpload, { recordId: selectedId, path })
-      setRecords((previous) => (previous ?? []).map((record) => (record.recordId === updated.recordId ? updated : record)))
+      const list = (records ?? []).map((record) => (record.recordId === updated.recordId ? updated : record))
+      setRecords(list)
+      onRecordsChange?.(list)
       toast.push('引导图已上传', 'success')
     } catch (caught) {
       setError(errorText(caught))
@@ -624,18 +655,18 @@ function GuideTab(): React.JSX.Element {
   )
 }
 
-/** 管理: admin-only backend page. Users and usage, system config, guide content. */
+/** 管理: admin-only backend page. Users and usage, system config. */
 export function AdminPage(): React.JSX.Element {
   const location = useLocation()
   const requested = new URLSearchParams(location.search).get('tab')
-  const [tab, setTab] = useState<AdminTab>(requested === 'config' || requested === 'guide' ? requested : 'users')
+  const [tab, setTab] = useState<AdminTab>(requested === 'config' ? requested : 'users')
   const auth = useApp((state) => state.auth)
   const navigate = useNavigate()
   return (
     <PageScroll width="max-w-[960px]">
       <PageHeader
         title="管理"
-        description="管理员后台：用户清单与用量、系统配置、引导内容。这里只看清单与用量，不展示用户生成的图片。"
+        description="管理员后台：用户清单与用量、系统配置。这里只看清单与用量，不展示用户生成的图片。"
         actions={
           <Button size="sm" tone="secondary" onClick={() => navigate('/studio')}>
             {auth && !auth.authenticated ? '返回登录' : '返回工作台'}
@@ -649,12 +680,10 @@ export function AdminPage(): React.JSX.Element {
         options={[
           { value: 'users', label: '用户' },
           { value: 'config', label: '系统配置' },
-          { value: 'guide', label: '引导内容' },
         ]}
       />
       {tab === 'users' ? <UsersTab /> : null}
       {tab === 'config' ? <ConfigTab /> : null}
-      {tab === 'guide' ? <GuideTab /> : null}
     </PageScroll>
   )
 }

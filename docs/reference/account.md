@@ -8,6 +8,8 @@ code: apps/desktop/src/main/services/account/, apps/desktop/src/shared/account.t
 
 Accounts are local to one machine: the account system keeps users, the login session, the admin's allowed-email list and the system config in a single SQLite database under the data root, signs people in with an emailed verification code, and gives every activated account its own project. The machine's owner is the default administrator, can enter without logging in, and manages users, allowed emails, config and guide content on the 管理 page. No Feishu, cloud database or central service is involved.
 
+**First install:** a fresh data root opens on the Login page. Enter with an emailed verification code, or press 本机使用（免登录） to enter the creation page directly as the local owner. The old onboarding guide and its forced first-run wizard are gone; no guide block shows on Login by default, while email-code login and 本机使用（免登录） remain real, working ways in.
+
 ## Where the data lives
 
 | Thing | Location |
@@ -20,7 +22,7 @@ Accounts are local to one machine: the account system keeps users, the login ses
 
 ## Login with a verification code
 
-1. On 登录 the person types an email and presses 发送验证码. Main checks the mail configuration first: when the sender is not configured, the page shows a Chinese message naming what to fill in under 管理 › 系统配置 instead of sending anything. Administrators see those missing keys and a 去配置 shortcut; ordinary users only see 登录暂不可用，请联系管理员. The login screen also shows the latest enabled guide record read-only (title, image and description, from `account:guide`).
+1. On 登录 the person types an email and presses 发送验证码. Main checks the mail configuration first: when the sender is not configured, the page shows a Chinese message naming what to fill in under 管理 › 系统配置 instead of sending anything. Administrators see those missing keys and a 去配置 shortcut; ordinary users only see 登录暂不可用，请联系管理员. The login screen also shows the latest enabled guide record read-only (title, image and description, from `account:guide`) when one is enabled; the seeded guide starts disabled, so a fresh login screen has no guide block.
 2. Main mails a one-time numeric code (default 6 digits, valid 10 minutes; `code.length` 4–8 and `code.ttlMinutes` 1–120 in config). Codes are held in main-process memory only, allow a limited number of wrong guesses, and re-sending has a cooldown.
 3. The person types the code and presses 登录. On success the account becomes `active`, records this machine's code, and opens its own project. The project id is derived from the email (`user-<local part>-<hash>`), so the same email always gets the same project on this machine; signing in from another machine re-binds the account to that machine.
 
@@ -30,12 +32,12 @@ The session is stored in the `account_meta` table and re-checked at startup (`ac
 
 The owner is the administrator by default. The login page offers the owner 本机使用（免登录）, which enters the app under the fixed `owner-local` project without any mail configuration, and 本机管理设置, which opens 管理 without logging in. Administrator rights come from the local no-login session, the unauthenticated owner-machine entry, or a signed-in email in the `admin.emails` config (comma-separated); a signed-in ordinary email on the owner machine is not an administrator. Only administrators can use the 管理 page (`/admin`).
 
-The 管理 page has three tabs:
+The 管理 page has two tabs (用户, 系统配置), plus a default-collapsed guide restore section at the bottom of 系统配置:
 
 - 用户 lists every account that has signed in on this machine: status (待验证/已激活/禁用), project, usage (image count and bytes of the project's assets folder) and activation or last-login times. It never shows image content. Each row can be 停用 or 启用 (`admin:user-status`): a disabled account is refused at code request and code login, and its active session is cleared by `account:status`. An administrator cannot disable the account they are currently signed in with.
 - 用户 › 授权邮箱 maintains the email allowlist stored in `allowed_users` (`admin:allowed`, `admin:allowed-add`, `admin:allowed-update`, `admin:allowed-delete`). An administrator can add one email or paste many separated by newlines, commas, semicolons or spaces, edit a note, pause or enable an entry, and delete one. Each row shows 已授权 or 已停用, plus 已登录过 when that email has completed a login on this machine.
 - 系统配置 edits the key-value config: `smtp.host`, `smtp.port`, `smtp.secure`, `smtp.user`, `smtp.pass`, `smtp.from`, `code.ttlMinutes`, `code.length`, `admin.emails`. Sensitive keys are masked in the editor; saving one empty keeps the old value and says 留空，保持原值. Changes take effect on the next operation that reads config.
-- 引导内容 edits the guide records (title, description, enabled) and uploads or replaces their picture (PNG, JPG, WEBP, at most 10 MB). The database seeds one default record, 登录与首次出片引导; the login page displays the latest enabled record to end users.
+- 系统配置 › bottom **引导内容**: collapsed by default; its records are loaded together with 系统配置 when the page opens (`admin:config` and `admin:guide`), and expanding 展开引导内容 shows where the administrator can edit the guide records (title, description, enabled) and upload or replace their picture (PNG, JPG, WEBP, at most 10 MB). Its heading shows the real state: 引导内容（已停用） when no record is enabled, or 引导内容（已启用 N 条） after one is enabled and saved. The database seeds one default record, 登录与首次出片引导, with `enabled = 0`; schema version 3 also turns off an untouched default seed left enabled by an older build, requiring both `created_at = updated_at` **and** the default title/description (and no replaced picture), so an edited record whose timestamp happens to match still keeps its value. The login page displays the latest enabled record again once one is enabled and saved, so restoring the guide is: 管理 › 系统配置 › 展开引导内容 → 启用 → 保存. Directly setting `UPDATE guide SET enabled = 1 WHERE id = 'guide-default'` in `account.db` works as well. With no enabled record (the default) the login page has no guide block.
 
 ## The allowed-email list (授权邮箱)
 
@@ -45,7 +47,6 @@ The allowlist is the gate in front of email-code login (`decideAllowedAccess` in
 - **Non-empty list: only listed and enabled emails.** An email not in the list is refused at 发送验证码 with 该邮箱未获授权，请联系管理员; the check runs before SMTP config and before any code is issued, so no mail is sent. A listed email whose entry is paused is refused with 该邮箱的授权已停用，请联系管理员. The same check runs again in `verifyLogin`, so changing the list after a code was sent still takes effect.
 - **Disabled accounts** (`users.status = disabled`) are refused at both code request and login with 该邮箱已被禁用，请联系管理员, independently of the list.
 - **本机使用（免登录） is unaffected** by the allowlist: the owner's local no-login entry never checks `allowed_users`.
-- The LAN web page's 账号与管理 tab exposes the same allowlist operations, a user disable/enable list and a 发送验证码 form that shows the 未获授权 refusal, through the backend's `/api/admin/*` and `/api/account/*` routes.
 
 ## Sending mail
 
@@ -62,4 +63,3 @@ All account state is the `account/` folder (database plus guide images). Back it
 - Codes live in memory, so a code is lost when the app restarts.
 - The authorization code sits in the local database file in plain text; protect the data root accordingly.
 - There is no 发送测试邮件 button in 管理 › 系统配置; verify the SMTP setup by sending a real login code.
-- The LAN web page exposes the allowlist, user status and code-request check only; system config and guide editing remain on the desktop 管理 page.

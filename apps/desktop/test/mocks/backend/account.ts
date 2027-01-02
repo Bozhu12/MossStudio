@@ -107,7 +107,7 @@ export function accountStateFixture(patch: Partial<MockAccountState> = {}): Mock
         recordId: 'guide-default',
         title: '登录与首次出片引导',
         description: '先在创作页写一句描述，再点生成。',
-        enabled: true,
+        enabled: false,
         imagePath: '/fixtures/guide.png',
         imageName: 'mossstudio-onboarding-guide.png',
         imageWidth: 1080,
