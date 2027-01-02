@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EngineFeatures } from '@shared/types'
@@ -10,6 +10,8 @@ const connectWorkerHost = vi.hoisted(() => vi.fn())
 const workerEngineFeatures = vi.hoisted(() => vi.fn())
 const resolveRemoteWorkerAdapters = vi.hoisted(() => vi.fn())
 const workerHost = { id: 'host-worker', kind: 'ssh', remoteBackend: 'worker-daemon' }
+const sshHost = { id: 'host-ssh', kind: 'ssh', modelPath: '/srv/models/moss' }
+const sshHostWithoutModel = { id: 'host-ssh-empty', kind: 'ssh' }
 vi.mock('@main/services/workerHostManager', () => ({
   connectWorkerHost,
   workerEngineFeatures,
@@ -17,7 +19,8 @@ vi.mock('@main/services/workerHostManager', () => ({
   listActiveWorkerProfiles: () => [{ id: 'render', hostId: 'host-worker' }],
 }))
 vi.mock('@main/services/trainingHosts', () => ({
-  getTrainingHost: (_settings: unknown, id: string) => (id === 'host-worker' ? workerHost : undefined),
+  getTrainingHost: (_settings: unknown, id: string) =>
+    id === 'host-worker' ? workerHost : id === 'host-ssh' ? sshHost : id === 'host-ssh-empty' ? sshHostWithoutModel : undefined,
 }))
 vi.mock('@main/services/remoteWorker', () => ({ resolveRemoteWorkerAdapters }))
 
@@ -73,6 +76,27 @@ const base = {
 }
 
 describe('startRequestedEngineJob', () => {
+  it('refuses network paths and links to network shares before queuing a job', async () => {
+    const network = ['', '', 'attacker', 'share', 'x.png'].join('/')
+    await expect(
+      start.startRequestedEngineJob({ ...base, adapters: [], initImage: { path: network, strength: 0.5 } }),
+    ).rejects.toMatchObject({
+      code: 'E_INPUT',
+      message: expect.stringContaining('网络位置'),
+    })
+    const outputs = join(dataRoot(), 'outputs')
+    const link = join(outputs, 'nas')
+    symlinkSync('//attacker/share', link, 'dir')
+    try {
+      await expect(
+        start.startRequestedEngineJob({ ...base, adapters: [], initImage: { path: join(link, 'x.png'), strength: 0.5 } }),
+      ).rejects.toMatchObject({ code: 'E_INPUT_PATH', message: expect.stringContaining('网络位置') })
+      expect(startEngineJob).not.toHaveBeenCalled()
+    } finally {
+      unlinkSync(link)
+    }
+  })
+
   it('resolves worker adapters without invoking the local engine', async () => {
     const profile = { id: 'render', hostId: 'host-worker', kind: 'worker-daemon', label: 'Worker', baseUrl: 'http://127.0.0.1:1234' }
     connectWorkerHost.mockResolvedValue(profile)
@@ -153,17 +177,46 @@ describe('startRequestedEngineJob', () => {
     expect(startEngineJob).not.toHaveBeenCalled()
   })
 
+  it('defaults an omitted source to web policy and accepts an explicit desktop source', async () => {
+    resolveCanvasAdapters.mockClear()
+    await start.startRequestedEngineJob({ ...base, adapters: [] })
+    expect(resolveCanvasAdapters.mock.calls[0]?.[2]?.policy).toEqual({ web: true, allowNetwork: false, authorizedRoots: [] })
+    expect(startEngineJob.mock.calls[0]?.[0]).toMatchObject({ web: true })
+    await start.startRequestedEngineJob({ ...base, adapters: [] }, { web: false })
+    expect(resolveCanvasAdapters.mock.calls[1]?.[2]?.policy).toMatchObject({ web: false, allowNetwork: true })
+    expect(startEngineJob.mock.calls[1]?.[0]).toMatchObject({ web: false })
+  })
+
   it('starts a plain job without LoRAs without asking the engine anything', async () => {
     resolveCanvasAdapters.mockResolvedValue([])
     await start.startRequestedEngineJob({ ...base, adapters: [] })
-    expect(startEngineJob).toHaveBeenCalledWith({ ...base, adapters: [] })
+    expect(startEngineJob).toHaveBeenCalledWith({ ...base, adapters: [], web: true })
     expect(getEngineFeatures).not.toHaveBeenCalled()
   })
 
   it('resolves LoRAs and checks the target engine takes them', async () => {
     await start.startRequestedEngineJob({ ...base, deviceUuid: 'GPU-a' })
-    expect(startEngineJob).toHaveBeenCalledWith({ ...base, deviceUuid: 'GPU-a', adapters: [{ path: '/m/lora.safetensors', strength: 1 }] })
+    expect(startEngineJob).toHaveBeenCalledWith({
+      ...base,
+      deviceUuid: 'GPU-a',
+      adapters: [{ path: '/m/lora.safetensors', strength: 1 }],
+      web: true,
+    })
     expect(getEngineFeatures).toHaveBeenCalledWith({ deviceUuid: 'GPU-a', hostId: undefined })
+  })
+
+  it('uses the SSH host saved model path and ignores a remoteModelPath from the request', async () => {
+    resolveCanvasAdapters.mockResolvedValue([])
+    await start.startRequestedEngineJob({ ...base, adapters: [], hostId: 'host-ssh', remoteModelPath: '/browser/chosen/path' })
+    expect(startEngineJob).toHaveBeenCalledWith(expect.objectContaining({ hostId: 'host-ssh', remoteModelPath: sshHost.modelPath }))
+  })
+
+  it('does not pass a browser remoteModelPath when the host has none configured', async () => {
+    resolveCanvasAdapters.mockResolvedValue([])
+    await start.startRequestedEngineJob({ ...base, adapters: [], hostId: 'host-ssh-empty', remoteModelPath: '/browser/chosen/path' })
+    const input = startEngineJob.mock.calls[0]![0] as Record<string, unknown>
+    expect(input['hostId']).toBe('host-ssh-empty')
+    expect(input).not.toHaveProperty('remoteModelPath')
   })
 
   it('refuses LoRAs on a CLI engine (兼容模式 / AMD 原生) and never queues the job', async () => {

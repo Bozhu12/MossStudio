@@ -542,6 +542,14 @@ describe('shared model scan', () => {
     return server
   }
 
+  it('records a desktop-picked folder as desktop-authorized and keeps the unpicked network refusal', async () => {
+    const tree = join(temp(), 'PickedComfy')
+    await mkdir(join(tree, 'models'), { recursive: true })
+    await addModelSource(tree, 'custom', undefined, { picked: true })
+    expect(getSettings().modelSources?.[0]).toMatchObject({ path: tree, desktopAuthorized: true })
+    await expect(addModelSource('//host/share/ComfyUI')).rejects.toThrow('网络位置')
+  })
+
   it('refuses the home folder, a filesystem root and an unpicked network place as a source', async () => {
     await expect(addModelSource(homedir())).rejects.toThrow('请选择具体的模型目录')
     await expect(addModelSource(parse(temp()).root)).rejects.toThrow('请选择具体的模型目录')

@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { copyFile, link, mkdir, open, readFile, rename, rm, stat, statfs, symlink } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
+import { resolveLocalPathStatus, type LocalPathOptions } from '../lib/localPath'
+import { isInside } from '../lib/paths'
 
 export interface ModelFile {
   path: string
@@ -265,34 +267,57 @@ export async function downloadFile(
   }
 }
 
-export async function validateSnapshot(root: string, files: ModelFile[], role: string, subfolder = ''): Promise<boolean> {
+export async function validateSnapshot(
+  root: string,
+  files: ModelFile[],
+  role: string,
+  subfolder = '',
+  options: LocalPathOptions = {},
+): Promise<boolean> {
   try {
     if (!files.length) return false
-    for (const file of files) if ((await fileSize(safePath(root, file.path))) !== file.size) return false
-    const component = subfolder ? safePath(root, subfolder) : root
+    const rootStatus = await resolveLocalPathStatus(root, options)
+    if (rootStatus.status !== 'ok') return false
+    const base = rootStatus.path
+    const inside = async (path: string): Promise<string | null> => {
+      const status = await resolveLocalPathStatus(path, options)
+      if (status.status !== 'ok' || status.path === base || !isInside(base, status.path)) return null
+      return status.path
+    }
+    const sizeInside = async (path: string): Promise<number> => {
+      const real = await inside(path)
+      return real === null ? -1 : fileSize(real)
+    }
+    for (const file of files) if ((await sizeInside(safePath(base, file.path))) !== file.size) return false
+    const component = subfolder ? safePath(base, subfolder) : base
     if (role === 'support') {
       for (const file of ['model_index.json', 'pipeline_moss_image.py', 'scheduler/scheduler_config.json']) {
-        if ((await fileSize(safePath(root, file))) <= 0) return false
+        if ((await sizeInside(safePath(base, file))) <= 0) return false
       }
     } else if (['dit', 'text_encoder', 'vae'].includes(role)) {
-      if ((await fileSize(safePath(component, 'config.json'))) <= 0) return false
+      if ((await sizeInside(safePath(component, 'config.json'))) <= 0) return false
       const prefix = subfolder ? `${subfolder}/` : ''
       const localFiles = files.filter((file) => file.path.startsWith(prefix))
       const weights = localFiles.filter((file) => file.path.endsWith('.safetensors'))
       if (!weights.length) return false
       for (const file of localFiles.filter((item) => item.path.endsWith('.safetensors.index.json'))) {
-        const index = JSON.parse(await readFile(safePath(root, file.path), 'utf8')) as {
+        const indexPath = safePath(base, file.path)
+        const indexReal = await inside(indexPath)
+        if (!indexReal) return false
+        const index = JSON.parse(await readFile(indexReal, 'utf8')) as {
           weight_map: Record<string, string>
         }
         const shards = [...new Set(Object.values(index.weight_map))]
         if (!shards.length) return false
-        for (const shard of shards) if ((await fileSize(safePath(dirname(safePath(root, file.path)), shard))) <= 0) return false
+        for (const shard of shards) if ((await sizeInside(safePath(dirname(indexPath), shard))) <= 0) return false
       }
       if (role === 'text_encoder') {
-        if ((await fileSize(safePath(root, 'tokenizer/tokenizer_config.json'))) <= 0) return false
+        if ((await sizeInside(safePath(base, 'tokenizer/tokenizer_config.json'))) <= 0) return false
         if (
-          (await fileSize(safePath(root, 'tokenizer/tokenizer.json'))) <= 0 &&
-          !((await fileSize(safePath(root, 'tokenizer/vocab.json'))) > 0 && (await fileSize(safePath(root, 'tokenizer/merges.txt'))) > 0)
+          (await sizeInside(safePath(base, 'tokenizer/tokenizer.json'))) <= 0 &&
+          !(
+            (await sizeInside(safePath(base, 'tokenizer/vocab.json'))) > 0 && (await sizeInside(safePath(base, 'tokenizer/merges.txt'))) > 0
+          )
         )
           return false
       }

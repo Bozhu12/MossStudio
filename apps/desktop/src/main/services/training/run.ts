@@ -10,6 +10,7 @@ import { Events } from '@shared/channels'
 import type { TrainingKind, TrainingProject, TrainingSamples } from '@shared/training'
 import type { JobRecord, Settings, TrainerVersion, TrainingHost } from '@shared/types'
 import { codedError } from '../../lib/codedError'
+import { resolveSourcePolicy } from '../../lib/localPath'
 import { emit } from '../../lib/events'
 import { revealInFileManager } from '../../lib/fileManager'
 import { pushLocalNotification } from '../desktopNotifications'
@@ -582,7 +583,9 @@ export async function trainingSamples(id: string): Promise<TrainingSamples> {
 
 export async function trainingReveal(id: string): Promise<void> {
   const project = await getTrainingProject(id)
-  const adapter = project.adapterId ? await resolveAdapterFile(getSettings(), project.adapterId) : null
+  const adapter = project.adapterId
+    ? await resolveAdapterFile(getSettings(), project.adapterId, resolveSourcePolicy(getSettings(), false))
+    : null
   if (adapter) return revealInFileManager(adapter)
   const run = project.runName ? localRunDir(project) : null
   await revealInFileManager(run && existsSync(run) ? run : projectDir(project.id))
