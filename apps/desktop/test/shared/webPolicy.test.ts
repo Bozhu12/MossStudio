@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Events } from '@shared/channels'
-import type { Settings } from '@shared/types'
+import type { Catalog, Settings } from '@shared/types'
 import {
   WEB_CORS_ALLOW_HEADERS,
   isWebBlockedApiRoute,
@@ -193,7 +193,7 @@ describe('web settings policy', () => {
           installedBytes: 1,
         },
       ],
-    } as never)
+    } as Catalog)
     // Entries stay (the web page resolves LoRAs by id); only the path-like repo is replaced with the display name.
     expect(catalogView.adapters.map((item) => item.id)).toEqual(['lora-local', 'lora-net'])
     expect(catalogView.adapters[0]!.repo).toBe('Local LoRA')
