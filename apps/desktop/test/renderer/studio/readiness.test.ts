@@ -218,6 +218,37 @@ describe('studio/readiness deriveReadiness', () => {
     }
   })
 
+  it('keeps a web-projected local LoRA in the catalog without reporting it missing', () => {
+    const scope = globalThis as unknown as { clover?: unknown }
+    const previous = scope.clover
+    scope.clover = { ...(typeof previous === 'object' && previous ? previous : {}), web: true }
+    try {
+      // The web projection replaces the local repo path with the adapter name; the id stays in the catalog.
+      const local = { ...adapter('local-lora'), repo: 'LoRA local-lora' }
+      const webCatalog = catalog({ adapters: [local] })
+      expect(JSON.stringify(webCatalog)).not.toContain('\\\\')
+      const result = deriveReadiness(
+        input({
+          catalog: webCatalog,
+          canvas: canvas({ prompt: 'a cat', adapters: [{ id: 'local-lora', strength: 1 }] }),
+        }),
+      )
+      expect(result.blockers).toEqual([])
+      expect(result.prompt?.ok).toBe(true)
+      // If the id really is absent the existing blocker still appears.
+      const gone = deriveReadiness(
+        input({
+          catalog: catalog({ adapters: [] }),
+          canvas: canvas({ prompt: 'a cat', adapters: [{ id: 'local-lora', strength: 1 }] }),
+        }),
+      )
+      expect(gone.blockers.some((blocker) => blocker.id === 'adapters')).toBe(true)
+    } finally {
+      if (previous === undefined) delete scope.clover
+      else scope.clover = previous
+    }
+  })
+
   it('points an engine problem at settings, or at first-run setup before it is done', () => {
     const missing: EngineReadiness = { state: 'missing', path: null }
     expect(deriveReadiness(input({ engine: missing })).blockers).toEqual([

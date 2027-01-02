@@ -18,6 +18,8 @@ interface ProjectAccess {
   sessionKey: number
   /** True while 另存为副本 is writing and about to replace the open project. */
   copying: boolean
+  /** Synchronous session counter (useStudioProject sessionRef): changes before React re-renders. */
+  sessionRef?: { readonly current: number }
   canvases: readonly ProjectCanvas[]
   canvasesRef: { readonly current: ProjectCanvas[] }
   setCanvases: (next: ProjectCanvas[] | ((previous: ProjectCanvas[]) => ProjectCanvas[])) => void
@@ -108,6 +110,13 @@ export function usePictureRegions(
     // Connecting a model can outlive the feature toggle.
     if (useApp.getState().settings?.gbcEnabled !== true) return
     const startedSession = accessRef.current.sessionKey
+    // Prefer the synchronous ref: it moves before React re-renders, closing the frame where sessionKey is stale.
+    const sessionRef = project.sessionRef
+    const startedToken = sessionRef?.current
+    const staleSession = (): boolean =>
+      sessionRef && startedToken !== undefined
+        ? sessionRef.current !== startedToken
+        : accessRef.current.sessionKey !== startedSession
     const made = regionsCanvasFrom(project.canvasesRef.current, sourceId, { fallback: options.latestSettings() })
     if (!made) return
     const canvasId = made.created.id
@@ -123,7 +132,7 @@ export function usePictureRegions(
       // The run is over before its 画面 may go, so taking it away does not stop the run a second time.
       .then((result) => {
         finish(canvasId)
-        if (accessRef.current.sessionKey !== startedSession) return
+        if (staleSession()) return
         if (!result) {
           if (!accessRef.current.copying) dropIfUntouched(canvasId)
           return
@@ -133,7 +142,7 @@ export function usePictureRegions(
       })
       .catch((error: unknown) => {
         finish(canvasId)
-        if (accessRef.current.sessionKey !== startedSession) return
+        if (staleSession()) return
         if (!accessRef.current.copying) dropIfUntouched(canvasId)
         toast.push(`没拆成：${error instanceof Error ? error.message : String(error)}`, 'error')
       })

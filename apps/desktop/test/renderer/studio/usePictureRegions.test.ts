@@ -56,6 +56,7 @@ async function mountAccess(initial: { sessionKey: number; copying: boolean; canv
   })
   const updateCanvas = vi.fn()
   const select = vi.fn()
+  const sessionRef = { current: initial.sessionKey }
   let api: ReturnType<typeof usePictureRegions> | null = null
   function Probe({ project }: { project: Access }): null {
     api = usePictureRegions(project, {
@@ -70,16 +71,19 @@ async function mountAccess(initial: { sessionKey: number; copying: boolean; canv
     imagePath: '/img/source.png',
     imageSize: { width: 1024, height: 1024 },
   })
-  const makeProject = (patch: Partial<{ sessionKey: number; copying: boolean; canvases: ReturnType<typeof canvas>[] }> = {}): Access =>
-    ({
+  const makeProject = (patch: Partial<{ sessionKey: number; copying: boolean; canvases: ReturnType<typeof canvas>[] }> = {}): Access => {
+    if (patch.sessionKey !== undefined) sessionRef.current = patch.sessionKey
+    return {
       sessionKey: patch.sessionKey ?? current.sessionKey,
       copying: patch.copying ?? current.copying,
+      sessionRef,
       canvases: patch.canvases ?? current.canvasesRef.current,
       canvasesRef: { current: patch.canvases ?? current.canvasesRef.current },
       setCanvases,
       updateCanvas,
       select,
-    }) as unknown as Access
+    } as unknown as Access
+  }
   root = createRoot(document.createElement('div'))
   const render = async (project: Access): Promise<void> => {
     await act(async () => {
@@ -98,6 +102,7 @@ async function mountAccess(initial: { sessionKey: number; copying: boolean; canv
     makeProject,
     render,
     sourceCanvas,
+    sessionRef,
   }
 }
 
@@ -134,6 +139,29 @@ describe('usePictureRegions session isolation', () => {
     expect(toastPush).not.toHaveBeenCalled()
     expect(call).toHaveBeenCalledWith(Ipc.gbcCancel, expect.objectContaining({ runId: expect.any(String) }))
     expect(createdId).toBeTruthy()
+  })
+
+  it('drops a parse result when the session ref moved without a React re-render', async () => {
+    const pending = deferred<GbcParseResult | null>()
+    call.mockImplementation((channel: string) => {
+      if (channel === Ipc.gbcParse) return pending.promise
+      return Promise.resolve(null)
+    })
+    const harness = await mountAccess({ sessionKey: 1, copying: false, canvases: [canvas({ id: 'image-1', kind: 'image', imagePath: '/img/source.png' })] })
+    await act(async () => {
+      harness.api().parse('image-1')
+    })
+    harness.setCanvases.mockClear()
+    harness.updateCanvas.mockClear()
+    // The synchronous session counter moves before React re-renders the hook.
+    harness.sessionRef.current = 2
+    await act(async () => {
+      pending.resolve({ summary: 'a cat', regions: [{ caption: 'cat', bbox: { x: 0, y: 0, w: 10, h: 10 } }] } as GbcParseResult)
+      await pending.promise
+    })
+    expect(harness.updateCanvas).not.toHaveBeenCalled()
+    expect(harness.setCanvases).not.toHaveBeenCalled()
+    expect(toastPush).not.toHaveBeenCalled()
   })
 
   it('does not remove a canvas when a parse fails while a copy is being written', async () => {
