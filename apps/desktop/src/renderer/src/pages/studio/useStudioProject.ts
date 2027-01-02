@@ -19,7 +19,7 @@ import {
   type HistoryStep,
   type TurnState,
 } from './history'
-import { foldedRunIds, withoutUnfinishedRuns, withoutUnstartedRuns } from './runs'
+import { dropRunCanvases, foldedRunIds, isUnfinishedRun, withoutUnfinishedRuns, withoutUnstartedRuns } from './runs'
 import { UNTITLED_PROJECT, nextProjectName } from './defaults'
 import { useLiveState } from './useLiveState'
 
@@ -175,6 +175,8 @@ export interface StudioProject {
   sessionRef: { readonly current: number }
   /** True from the moment 另存为副本 is asked until the copy has replaced the open project. */
   copyingRef: { readonly current: boolean }
+  /** Reactive mirror of copyingRef so views and guards re-render/read the latest copy state. */
+  copying: boolean
   projects: ProjectSummary[]
   projectId: string | null
   currentId: { readonly current: string | null }
@@ -248,6 +250,7 @@ export function useStudioProject(options: {
   /** Bumped on every project switch so a late save never writes into another project. */
   const token = useRef(0)
   const copying = useRef(0)
+  const [copyingState, setCopyingState] = useState(false)
   const copyingRef = useRef({
     get current() {
       return copying.current > 0
@@ -456,11 +459,15 @@ export function useStudioProject(options: {
   const saveAsCopy = useCallback((): Promise<ProjectDocument | null> => {
     if (copying.current > 0) return Promise.resolve(null)
     copying.current = 1
+    setCopyingState(true)
     const sourceSession = token.current
     const sourceProjectId = projectIdRef.current
     const run = async (): Promise<ProjectDocument | null> => {
       try {
-      const list = withoutUnfinishedRuns(canvasesRef.current)
+      const sourceCanvases = canvasesRef.current
+      // Freeze which run cards were unfinished at send time: a card that finishes during the copy must not slip in.
+      const excluded = new Set(sourceCanvases.filter(isUnfinishedRun).map((canvas) => canvas.id))
+      const list = withoutUnfinishedRuns(sourceCanvases)
       if (list.length === 0) return null
       const wanted = selectedRef.current
       const selected = list.some((canvas) => canvas.id === wanted) ? wanted : (list.find((canvas) => canvas.kind === 'layout')?.id ?? list[0]!.id)
@@ -488,7 +495,7 @@ export function useStudioProject(options: {
           onNoticeRef.current?.(saved.name ? `副本「${saved.name}」已建在项目列表里` : '副本已建在项目列表里')
           return null
         }
-        const savedCanvases = withoutUnfinishedRuns(Array.isArray(saved.canvases) ? saved.canvases : list)
+        const savedCanvases = dropRunCanvases(Array.isArray(saved.canvases) ? saved.canvases : list, excluded)
         const savedSelected = saved.selectedCanvasId ?? selected
         const liveName = projectNameRef.current.trim() || baseName
         // Switching to the copy is a new project session: queued saves and runs from the original are dropped.
@@ -535,8 +542,8 @@ export function useStudioProject(options: {
         }
         setCanvases((previous) => {
           if (!editedDuringSave) return savedCanvases
-          const kept = withoutUnfinishedRuns(previous)
-          let changed = kept.length !== previous.length
+          const kept = dropRunCanvases(previous, excluded)
+          let changed = kept.length !== previous.length || kept.some((canvas, index) => canvas !== previous[index])
           const next = kept.map((canvas) => {
             const sentCanvas = sentById.get(canvas.id)
             const savedCanvas = savedById.get(canvas.id)
@@ -589,6 +596,7 @@ export function useStudioProject(options: {
       }
       } finally {
         copying.current = 0
+        setCopyingState(false)
       }
     }
     const result = chain.current.then(run, run)
@@ -919,8 +927,15 @@ export function useStudioProject(options: {
    * save failed: the switch is abandoned so the edits stay on screen.
    */
   const saveBeforeLeaving = useCallback(async (): Promise<boolean> => {
+    // While a copy is being written the session is about to switch to the copy; leaving now would drop edits made
+    // during the copy (the queued save would be voided by the session change). Refuse and say why, without a toast error.
+    if (copying.current > 0) {
+      onNoticeRef.current?.('正在另存副本，请稍候再切换项目')
+      return false
+    }
     if (!isDirty()) return true
     const result = await saveNow()
+    // R4: a queued save voided because the session already switched is not a failure — allow leaving.
     if (result === undefined) return true
     if (result) return true
     onErrorRef.current('当前项目的改动还没保存，已留在这个项目；请稍后再试')
@@ -1014,6 +1029,7 @@ export function useStudioProject(options: {
     sessionKey,
     sessionRef: token,
     copyingRef,
+    copying: copyingState,
     projects,
     projectId,
     currentId: projectIdRef,

@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type { JobRecord, ProjectCanvas, ProjectDocument, ProjectSummary } from '@shared/types'
 import type { StudioClient, StudioProjectInput } from '@renderer/lib/studioClient'
 import { useStudioProject, type StudioProject } from '@renderer/pages/studio/useStudioProject'
+import { dropRunCanvases } from '@renderer/pages/studio/runs'
 import { canvas } from './fixtures'
 
 beforeAll(() => {
@@ -87,11 +88,12 @@ function fakeClient(initial: ProjectDocument[]) {
 let root: Root | null = null
 const NO_JOBS: JobRecord[] = []
 
-async function mount(client: StudioClient): Promise<{ get: () => StudioProject; notices: string[] }> {
+async function mount(client: StudioClient): Promise<{ get: () => StudioProject; notices: string[]; errors: string[] }> {
   const notices: string[] = []
+  const errors: string[] = []
   let current: StudioProject | null = null
   function Probe(): null {
-    current = useStudioProject({ jobs: NO_JOBS, onError: () => undefined, onNotice: (message) => notices.push(message), client })
+    current = useStudioProject({ jobs: NO_JOBS, onError: (message) => errors.push(message), onNotice: (message) => notices.push(message), client })
     return null
   }
   root = createRoot(document.createElement('div'))
@@ -101,7 +103,7 @@ async function mount(client: StudioClient): Promise<{ get: () => StudioProject; 
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
-  return { get: () => current!, notices }
+  return { get: () => current!, notices, errors }
 }
 
 afterEach(() => {
@@ -169,15 +171,128 @@ describe('saveAsCopy with an unfinished run placeholder', () => {
       pending = get().saveAsCopy()
     })
     const before = fake.listCalls()
+    let deleting: Promise<void> | null = null
     await act(async () => {
-      await get().openProject('other')
+      // Deleting the open project during the copy shifts the session (copy is not adopted); the copy was still made.
+      deleting = get().deleteProject('orig')
     })
     await act(async () => {
       release()
       expect(await pending).toBeNull()
+      await deleting
     })
     expect(fake.listCalls()).toBeGreaterThan(before)
     expect(notices.some((message) => message.includes('副本'))).toBe(true)
     expect(fake.projects.has('copy-1')).toBe(true)
+  })
+
+  it('dropRunCanvases removes the given ids even when they now have outputs and clears shownOutput', () => {
+    const layout = canvas({
+      id: 'layout-1',
+      shownOutput: { canvasId: 'task-1', output: 0 },
+    })
+    const finished = canvas({ id: 'task-1', kind: 'result', outputs: [{ path: '/late.png' } as never] })
+    const done = canvas({ id: 'done', kind: 'result', outputs: [{ path: '/done.png' } as never] })
+    const out = dropRunCanvases([layout, finished, done], new Set(['task-1']))
+    expect(out.map((item) => item.id)).toEqual(['layout-1', 'done'])
+    expect(out[0]!.shownOutput).toBeUndefined()
+  })
+
+  it('refuses to switch projects while saveAsCopy is pending so edits made during the copy survive', async () => {
+    const orig = doc('orig', [canvas({ id: 'layout-1', prompt: 'a cat' })])
+    const other = doc('other', [canvas({ id: 'other-c', prompt: 'other' })])
+    const fake = fakeClient([orig, other])
+    const { get, notices } = await mount(fake.client)
+    let release!: () => void
+    fake.setHold(new Promise<void>((resolve) => (release = resolve)))
+    let pending: Promise<ProjectDocument | null> | null = null
+    await act(async () => {
+      pending = get().saveAsCopy()
+    })
+    await act(async () => {
+      get().updateCanvas('layout-1', { prompt: 'during copy edit' })
+    })
+    await act(async () => {
+      await get().openProject('other')
+    })
+    expect(get().projectId).toBe('orig')
+    expect(get().canvases.find((item) => item.id === 'layout-1')?.prompt).toBe('during copy edit')
+    expect(notices.some((message) => message.includes('另存副本'))).toBe(true)
+    await act(async () => {
+      release()
+      await pending
+    })
+    expect(get().canvases.find((item) => item.id === 'layout-1')?.prompt).toBe('during copy edit')
+  })
+
+  it('allows leaving when a queued save is voided by a session switch outside copying (R4 regression)', async () => {
+    const a = doc('a', [canvas({ id: 'a-c', prompt: 'a' })])
+    const b = doc('b', [canvas({ id: 'b-c', prompt: 'b' })])
+    const fake = fakeClient([a, b])
+    const { get, errors } = await mount(fake.client)
+    await act(async () => {
+      get().updateCanvas('a-c', { prompt: 'dirty edit' })
+    })
+    let release!: () => void
+    fake.setHold(new Promise<void>((resolve) => (release = resolve)))
+    let first!: Promise<unknown>
+    let leaving!: Promise<void>
+    let deleting!: Promise<void>
+    await act(async () => {
+      first = get().saveNow()
+    })
+    await act(async () => {
+      leaving = get().openProject('b')
+    })
+    await act(async () => {
+      // deleteProject moves the session marker immediately while the save queue drains behind it.
+      deleting = get().deleteProject('a')
+    })
+    await act(async () => {
+      release()
+      await Promise.allSettled([first, leaving, deleting])
+    })
+    // A voided queued save is not reported as an unsaved failure; the switch was allowed.
+    expect(errors.some((message) => message.includes('还没保存'))).toBe(false)
+    expect(get().projectId).not.toBe('a')
+  })
+
+  it('keeps a run that finishes while the copy is in flight out of the copy', async () => {
+    const running = canvas({
+      id: 'task-1',
+      kind: 'result',
+      title: '画面 1 · 结果',
+      sourceCanvasId: 'layout-1',
+      jobState: 'running',
+      outputs: [],
+    })
+    const orig = doc('orig', [canvas({ id: 'layout-1', prompt: 'a cat' }), running])
+    const fake = fakeClient([orig])
+    const { get } = await mount(fake.client)
+    let release!: () => void
+    fake.setHold(new Promise<void>((resolve) => (release = resolve)))
+    let pending: Promise<ProjectDocument | null> | null = null
+    await act(async () => {
+      pending = get().saveAsCopy()
+    })
+    // The original job completes while the copy request is still being written.
+    await act(async () => {
+      get().setRunCanvases((previous) =>
+        previous.map((item) =>
+          item.id === 'task-1'
+            ? { ...item, jobState: 'succeeded', outputs: [{ path: '/late.png' } as never] }
+            : item,
+        ),
+      )
+    })
+    await act(async () => {
+      release()
+      await pending
+    })
+    expect(get().canvases.some((item) => item.id === 'task-1')).toBe(false)
+    await act(async () => {
+      await get().saveNow()
+    })
+    expect(fake.sent.at(-1)!.canvases.some((item) => item.id === 'task-1')).toBe(false)
   })
 })

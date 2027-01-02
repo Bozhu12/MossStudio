@@ -147,8 +147,9 @@ function isWebPage(): boolean {
 
 export function deriveReadiness(input: ReadinessInput): Readiness {
   const blockers: Blocker[] = []
-  const toModels = { label: '去下载', to: '/models' }
   const web = isWebPage()
+  // Web can only view the library (downloads and relocation stay on the computer): say 查看模型, not 去下载.
+  const toModels = web ? { label: '查看模型', to: '/models' } : { label: '去下载', to: '/models' }
   const updateReason = updateRequiredReason(input.update)
   if (input.update && updateReason) {
     blockers.push({
@@ -170,7 +171,11 @@ export function deriveReadiness(input: ReadinessInput): Readiness {
         action: installedBundles(input.catalog).length ? undefined : toModels,
       })
     } else if (!input.bundle.bundle) {
-      blockers.push({ id: 'model-none', message: '还没有可用的模型', action: toModels })
+      blockers.push({
+        id: 'model-none',
+        message: web ? '还没有可用的模型；可先在电脑端模型页下载，或切换已有模型' : '还没有可用的模型',
+        action: toModels,
+      })
     } else if (!input.bundle.installed) {
       // The person's own file that moved is found again, not downloaded.
       const lost = lostFile(input.bundle.bundle, input.catalog.models)
@@ -180,7 +185,7 @@ export function deriveReadiness(input: ReadinessInput): Readiness {
               id: 'model-file',
               message: lostFileText(input.bundle.bundle.name, lost),
               action: web
-                ? { label: '去模型库', to: '/models' }
+                ? { label: '查看模型', to: '/models' }
                 : { label: '重新找到…', to: `/models?bundle=${encodeURIComponent(input.bundle.bundle.id)}` },
             }
           : {

@@ -176,7 +176,11 @@ describe('studio/readiness deriveReadiness', () => {
       // no installed model at all: both runtimes point at 模型, where the catalog is readable in the browser.
       const empty = catalog({ models: [] })
       const [none] = deriveReadiness(input({ catalog: empty, bundle: resolveBundle(empty, undefined, null) })).blockers
-      expect(none).toEqual({ id: 'model-none', message: '还没有可用的模型', action: { label: '去下载', to: '/models' } })
+      expect(none).toEqual({
+        id: 'model-none',
+        message: '还没有可用的模型；可先在电脑端模型页下载，或切换已有模型',
+        action: { label: '查看模型', to: '/models' },
+      })
       // installed bundle moved: the message is the real cause and the web action opens 模型 instead of a desktop picker.
       const own: ModelEntry = {
         ...model('big-dit', false),
@@ -190,11 +194,15 @@ describe('studio/readiness deriveReadiness', () => {
       expect(moved).toEqual({
         id: 'model-file',
         message: '找不到「my_int8」（E:\\Models\\my_int8.safetensors）。插上那块硬盘，或重新找到它。',
-        action: { label: '去模型库', to: '/models' },
+        action: { label: '查看模型', to: '/models' },
       })
       // not downloaded yet: web keeps the download action too.
       const [incomplete] = deriveReadiness(input({ bundle: resolveBundle(catalog(), 'big', null) })).blockers
-      expect(incomplete).toMatchObject({ id: 'model-incomplete', message: '「BIG」还没有下载完', action: { label: '去下载', to: '/models' } })
+      expect(incomplete).toMatchObject({
+        id: 'model-incomplete',
+        message: '「BIG」还没有下载完',
+        action: { label: '查看模型', to: '/models' },
+      })
       // A bundle no longer in the catalog with no installed fallback also links 模型; with a fallback the dropdown is enough.
       const bare = catalog({ models: [] })
       const [missing] = deriveReadiness(

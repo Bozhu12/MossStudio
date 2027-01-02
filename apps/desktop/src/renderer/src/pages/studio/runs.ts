@@ -236,6 +236,20 @@ export function withoutUnfinishedRuns(canvases: readonly ProjectCanvas[]): Proje
     })
 }
 
+/** Drops the canvases named in ids whatever their outputs, and clears shownOutput pointing at them. */
+export function dropRunCanvases(canvases: readonly ProjectCanvas[], ids: ReadonlySet<string>): ProjectCanvas[] {
+  if (!ids.size) return [...canvases]
+  return canvases
+    .filter((canvas) => !ids.has(canvas.id))
+    .map((canvas) => {
+      if (canvas.shownOutput?.canvasId && ids.has(canvas.shownOutput.canvasId)) {
+        const { shownOutput: _shown, ...rest } = canvas
+        return rest
+      }
+      return canvas
+    })
+}
+
 /** The canvases without the runs `unstartedRunIds` names; the same list when there are none. */
 export function withoutUnstartedRuns(
   canvases: ProjectCanvas[],
