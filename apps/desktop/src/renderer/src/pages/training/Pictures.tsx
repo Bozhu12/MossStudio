@@ -1,7 +1,7 @@
 import { FolderOpen, ImagePlus, LayoutGrid, List, MessageSquareOff, Plus, Sparkles, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { DatasetImage, TrainingDataset } from '@shared/training'
-import { cloverUrl } from '../../lib/clover'
+import { CloverImage } from '../../components/common/CloverImage'
 import { dimensions } from '../../lib/format'
 import { Popover, MenuItem } from '../../components/common/Popover'
 import { Button, EmptyState, IconButton, LoadingRow, Pill, Segmented, Spinner, Textarea, cn } from '../../components/ui'
@@ -17,8 +17,8 @@ type PictureView = 'grid' | 'list'
 function Thumb({ image, className }: { image: DatasetImage; className?: string }): React.JSX.Element {
   return (
     <PreviewButton path={image.path} name={image.name}>
-      <img
-        src={cloverUrl(image.path)}
+      <CloverImage
+        path={image.path}
         alt={image.name}
         draggable={false}
         loading="lazy"

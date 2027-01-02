@@ -98,7 +98,7 @@ export function saveSeries(input: MangaSeriesSave): MangaSeries {
   const projectId = !project
     ? saveProject({ name: projectName(title), canvases: [], seriesId: id }).id
     : project.name !== projectName(title)
-      ? saveProject({ ...project, name: projectName(title) }).id
+      ? saveProject({ ...project, name: projectName(title), expectedUpdatedAt: project.updatedAt }).id
       : project.id
   const series = mangaSeriesSchema.parse({
     ...input,

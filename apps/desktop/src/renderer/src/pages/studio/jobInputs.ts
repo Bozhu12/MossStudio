@@ -130,7 +130,8 @@ export function resolveJobInputs(
     }
     if (adapter) {
       params.control = {
-        adapter: adapter.path,
+        // Send the registered adapter id: the server resolves it to its own path (web never sees paths).
+        adapter: adapter.id,
         ...(control.loraStrength !== undefined ? { loraStrength: control.loraStrength } : {}),
         images,
       }

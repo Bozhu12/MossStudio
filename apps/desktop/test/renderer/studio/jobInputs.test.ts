@@ -59,7 +59,7 @@ describe('studio/jobInputs resolution', () => {
       initImage: { path: '/o/b.png', strength: 0.45, resize: 'fit' },
       mask: { path: '/assets/mask-t.png' },
       control: {
-        adapter: adapter.path,
+        adapter: adapter.id,
         loraStrength: 0.8,
         images: [{ kind: 'depth', path: '/assets/cat.png', strength: 1.2, start: 0.1, end: 0.9 }],
       },
@@ -83,6 +83,24 @@ describe('studio/jobInputs resolution', () => {
       context(),
     )
     expect(gone.blockers[0]!.message).toBe('控制图 · 姿态找不到了，请重新选择')
+  })
+
+  it('submits the control adapter id only, so a web-projected adapter without a path still works', () => {
+    const projected = { ...adapter, path: undefined } as unknown as typeof adapter
+    const resolved = resolveJobInputs(
+      target({
+        inputs: {
+          control: {
+            adapterId: adapter.id,
+            images: [{ kind: 'depth', link: { canvasId: 'img' }, strength: 1, start: 0, end: 1 }],
+          },
+        },
+      }),
+      context({ controlAdapters: [projected] }),
+    )
+    expect(resolved.blockers).toEqual([])
+    expect(resolved.params.control?.adapter).toBe(adapter.id)
+    expect(resolved.params.control?.adapter).not.toBe(adapter.path)
   })
 
   it('blocks a mask without a start picture', () => {

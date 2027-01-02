@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Settings } from '@shared/types'
@@ -564,6 +564,28 @@ describe('adapters', () => {
     })
   })
 
+  it('keeps public HF notes on catalog adapters and never lets a personal LoRA profile note replace them', async () => {
+    const { saveLoraProfile } = await import('@main/services/loraProfiles')
+    const withNotes = { ...adapterRaw, id: 'lora-hf-notes', repo: 'org/lora-notes', notes: 'Official HF description' }
+    const withoutNotes = { ...adapterRaw, id: 'lora-hf-plain', repo: 'org/lora-plain' }
+    writeCatalog(releaseDir(), { schema_version: 3, models: [vae], bundles: [], adapters: [withNotes, withoutNotes] })
+    await saveLoraProfile({ loraId: 'lora-hf-notes', notes: '我的备注 C:\\Users\\Jane\\secret.txt \\\\nas\\dir' })
+    await saveLoraProfile({ loraId: 'lora-hf-plain', notes: '个人备注 /work/alice/private.txt' })
+    const catalog = await models.getCatalog(settings, true)
+    const withView = byId(catalog.adapters, 'lora-hf-notes')!
+    expect(withView.notes).toBe('Official HF description')
+    const plain = byId(catalog.adapters, 'lora-hf-plain')!
+    expect('notes' in plain).toBe(false)
+    const text = JSON.stringify([withView, plain])
+    expect(text).not.toMatch(/Jane|secret\.txt|\\\\nas|\/work\/alice/)
+    // A local LoRA still keeps its personal profile note for the desktop UI (web projection omits local notes).
+    const source = join(dataRoot(), 'profile-local.safetensors')
+    writeFileSync(source, 'local-lora')
+    const linked = await models.linkAdapterFile(settings, { path: source })
+    await saveLoraProfile({ loraId: linked.id, notes: '个人本地备注' })
+    expect(byId((await models.getCatalog(settings, true)).adapters, linked.id)?.notes).toBe('个人本地备注')
+  })
+
   it('merges trigger words from imported safetensors metadata into the catalog', async () => {
     const source = join(dataRoot(), 'metadata.safetensors')
     const header = Buffer.from(JSON.stringify({ __metadata__: { trigger_words: 'ink style' } }))
@@ -651,6 +673,17 @@ describe('adapters', () => {
     expect(await models.findAdapterName(settings, 'mine')).toBe('Mine')
     await models.getCatalog(settings)
     expect(await models.findAdapterName(settings, 'lora-a')).toBe('Lora A')
+  })
+
+  it('resolveAdapterFile refuses an adapter folder linked to a network place before reading it', async () => {
+    mkdirSync(adaptersRoot(), { recursive: true })
+    const link = join(adaptersRoot(), 'nas-adapter')
+    symlinkSync(['', '', 'attacker', 'share'].join('/'), link, 'dir')
+    try {
+      expect(await models.resolveAdapterFile(settings, 'nas-adapter')).toBeNull()
+    } finally {
+      unlinkSync(link)
+    }
   })
 
   it('resolveAdapterFile follows adapter.json, then scans, and returns null when absent', async () => {

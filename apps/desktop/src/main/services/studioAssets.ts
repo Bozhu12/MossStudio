@@ -3,6 +3,7 @@ import { lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'no
 import { basename, dirname, join, resolve } from 'node:path'
 import { BrowserWindow, nativeImage } from 'electron'
 import { codedError } from '../lib/codedError'
+import { resolveLocalPathStatus } from '../lib/localPath'
 import { readImageHeader, isPng, type ImageHeader } from './imageHeaders'
 import { PROJECT_ID_PATTERN, getProject, projectAssetsDir } from './projects'
 import type { ProjectDocument } from '@shared/types'
@@ -151,15 +152,20 @@ export async function importImageBytes(projectId: string, bytes: Uint8Array, sig
 /** Copy a picture file the person chose (drop, file dialog, Library) into the project's assets. */
 export async function importImageFile(projectId: string, path: string): Promise<ImportedImage> {
   assetsDirFor(projectId)
+  const status = await resolveLocalPathStatus(path)
+  if (status.status === 'unsafe') {
+    throw codedError('E_INPUT_PATH', '不能导入网络位置或指向网络的链接中的图片')
+  }
+  if (status.status !== 'ok') throw codedError('E_INPUT_PATH', '找不到这张图片，它可能已被移动或删除')
   let info
   try {
-    info = await stat(path)
+    info = await stat(status.path)
   } catch {
     throw codedError('E_INPUT_PATH', '找不到这张图片，它可能已被移动或删除')
   }
   if (!info.isFile()) throw codedError('E_INPUT_PATH', '只能导入图片文件')
   if (info.size > MAX_IMPORT_BYTES) throw codedError('E_IMAGE_TOO_LARGE', '图片文件太大了（不超过 80 MB）')
-  return importImageBytes(projectId, await readFile(path))
+  return importImageBytes(projectId, await readFile(status.path))
 }
 
 export interface MaskOptions {

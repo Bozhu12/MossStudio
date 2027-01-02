@@ -1,7 +1,7 @@
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { basename, extname, join, relative, resolve } from 'node:path'
 import type { ModelScanResult, ScannedModel } from '@shared/types'
-import { isNetworkPath, linksToNetwork, modelPathKey } from '../lib/localPath'
+import { DENY_SOURCE_POLICY, isNetworkPath, linksToNetwork, modelPathKey, type SourcePolicy } from '../lib/localPath'
 import { isInside } from '../lib/paths'
 import { diffusersFolderName, inspectDiffusersFolder, type ImportedModelRole } from './modelImports'
 
@@ -125,12 +125,15 @@ export interface ScanOptions {
   }
   maxDirectories?: number
   timeLimitMs?: number
+  /** Server-side source policy used when inspecting a diffusers folder. */
+  policy?: SourcePolicy
 }
 
 interface Walk {
   root: string
   result: ScanResult
   shared: ScanOptions['shared'] | null
+  policy: SourcePolicy
   visited: Set<string>
   directories: number
   maxDirectories: number
@@ -166,7 +169,7 @@ async function walkDirectory(walk: Walk, directory: string, logical: string, dep
     // The picked folder itself: show its name, not ".".
     const relativePath = relative(root, logical) || basename(logical)
     const info = await stat(directory).catch(() => null)
-    const folder = await inspectDiffusersFolder(directory)
+    const folder = await inspectDiffusersFolder(directory, walk.policy)
     if (info) {
       result.candidates.push({
         path: directory,
@@ -244,6 +247,7 @@ export async function scanModelDirectory(directory: string, options: ScanOptions
     root,
     result,
     shared: options.shared ?? null,
+    policy: options.policy ?? DENY_SOURCE_POLICY,
     visited: new Set(),
     directories: 0,
     maxDirectories: options.maxDirectories ?? MAX_SCAN_DIRECTORIES,

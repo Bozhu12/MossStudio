@@ -24,7 +24,7 @@ function message(error: unknown): string {
  * its folder).
  */
 export function useInputImport(options: {
-  project: Pick<StudioProject, 'projectId' | 'sessionKey' | 'saveNow' | 'canvasesRef' | 'setCanvases'>
+  project: Pick<StudioProject, 'projectId' | 'sessionRef' | 'copyingRef' | 'saveNow' | 'canvasesRef' | 'setCanvases'>
   notify: (text: string, tone?: 'error' | 'info' | 'success') => void
 }): {
   /** Import files as picture cards placed beside `near`; returns the new cards. */
@@ -43,7 +43,11 @@ export function useInputImport(options: {
 
   const importPaths = useCallback(async (paths: readonly string[], near?: ProjectCanvas): Promise<ProjectCanvas[]> => {
     const { project, notify } = live.current
+    if (project.copyingRef.current) return []
+    const session = project.sessionRef.current
+    const sameSession = (): boolean => live.current.project.sessionRef.current === session && !live.current.project.copyingRef.current
     const projectId = project.projectId ?? (await project.saveNow())?.id ?? null
+    if (!sameSession()) return []
     if (!projectId) {
       notify('项目还没保存好，图片暂时放不进来', 'error')
       return []
@@ -53,11 +57,14 @@ export function useInputImport(options: {
     for (const path of paths) {
       try {
         const picture = await call<ImportedPicture>(Ipc.studioImportImage, { projectId, path })
+        if (!sameSession()) return []
         created.push(createImageCanvas([...project.canvasesRef.current, ...created], picture, near))
       } catch (error) {
+        if (!sameSession()) return []
         failed.push(`${path.split(/[\\/]/).pop() ?? path}：${message(error)}`)
       }
     }
+    if (!sameSession()) return []
     if (failed.length) notify(`有 ${failed.length} 张图片没有放进来。${failed[0]}`, 'error')
     if (created.length) project.setCanvases((previous) => [...previous, ...created])
     return created
@@ -67,6 +74,7 @@ export function useInputImport(options: {
   const addPaths = useCallback(
     async (targetId: string, role: LinkRole, kind: string | undefined, paths: readonly string[]): Promise<boolean> => {
       const { project, notify } = live.current
+      if (project.copyingRef.current) return false
       const target = project.canvasesRef.current.find((canvas) => canvas.id === targetId)
       if (!target) return false
       const room = role === 'reference' ? Math.max(0, MAX_REFERENCES - (target.inputs?.references?.links.length ?? 0)) : 1
@@ -77,8 +85,9 @@ export function useInputImport(options: {
           'info',
         )
       }
+      const session = project.sessionRef.current
       const created = await importPaths(paths.slice(0, room), target)
-      if (!created.length) return false
+      if (!created.length || live.current.project.sessionRef.current !== session) return false
       project.setCanvases((previous) => {
         const all = [...previous, ...created]
         return previous.map((canvas) => {
@@ -96,8 +105,9 @@ export function useInputImport(options: {
   const addFromFile = useCallback(
     async (target: string | (() => string), role: LinkRole, kind?: string): Promise<string | null> => {
       const { project, notify } = live.current
+      if (project.copyingRef.current) return null
       if (typeof target === 'string' && !project.canvasesRef.current.some((canvas) => canvas.id === target)) return null
-      const session = project.sessionKey
+      const session = project.sessionRef.current
       let paths: string[]
       try {
         paths = await call<string[]>(Ipc.pickImages, {
@@ -109,7 +119,7 @@ export function useInputImport(options: {
       }
       // A cancelled pick changes nothing: the canvas is made only now. Nor does a pick that comes back
       // after another project was opened: the canvas and the place it was for belong to the old one.
-      if (!paths?.length || live.current.project.sessionKey !== session) return null
+      if (!paths?.length || live.current.project.sessionRef.current !== session || live.current.project.copyingRef.current) return null
       const targetId = typeof target === 'string' ? target : target()
       return (await addPaths(targetId, role, kind, paths)) ? targetId : null
     },

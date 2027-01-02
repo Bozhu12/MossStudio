@@ -5,7 +5,7 @@ import type { DatasetImage } from '@shared/training'
 import { Button, ConfirmDialog, Modal, Segmented, Spinner, Textarea, useToast } from '../../components/ui'
 import { Notice } from '../../components/common/Notice'
 import { useModelGate } from '../../components/common/ProviderDialog'
-import { cloverUrl } from '../../lib/clover'
+import { CloverImage } from '../../components/common/CloverImage'
 import { useGbcJob, useGbcState } from '../../lib/gbc'
 import { useApp } from '../../store'
 
@@ -172,7 +172,7 @@ export function GbcLabel({
               </span>
             </div>
             <div className="max-h-[38vh] overflow-hidden rounded-lg bg-well">
-              <img src={cloverUrl(current.path)} alt={image.name} className="block max-h-[38vh] w-full object-contain" />
+              <CloverImage path={current.path} alt={image.name} className="block max-h-[38vh] w-full object-contain" />
             </div>
             <Textarea
               aria-label="建议的描述"

@@ -12,6 +12,7 @@ import { useApp } from '../../store'
 import { AXIS_LABELS } from './AxisStrip'
 import { creditLabel, sourceOfItem, thumbKeyOf } from './assets'
 import { CATALOG_PAGE_SIZE, buildFacetGroups, catalogBaseCount, filterCatalogItems, matchesCatalogQuery } from './catalog'
+import { CloverPicture } from '../../components/common/CloverImage'
 import { useShootStore } from './shootStore'
 import { cloverUrl } from '../../lib/clover'
 import { StyleCoverThumb } from './StyleCoverThumb'
@@ -593,7 +594,7 @@ export function AssetDrawer(): React.JSX.Element {
           <div className="flex flex-col gap-3">
             <div className="flex h-64 items-center justify-center overflow-hidden rounded-lg bg-well">
               {lightboxSrc ? (
-                <img src={lightboxSrc} crossOrigin="anonymous" alt={lightbox.name} className="size-full object-contain" />
+                <CloverPicture src={lightboxSrc} crossOrigin="anonymous" alt={lightbox.name} className="size-full object-contain" />
               ) : (
                 <div className="flex flex-col items-center gap-1.5 text-ink-2">
                   <ImageIcon className="size-6" strokeWidth={1.6} />
@@ -707,7 +708,7 @@ function CachedAssetThumb({ sourceId, assetId, name }: { sourceId: string; asset
   return (
     <div ref={box} data-thumb-for={assetId} className="size-full bg-well">
       {url && !failed ? (
-        <img src={url} crossOrigin="anonymous" alt="" onError={() => markThumbFailed(key)} className="size-full object-cover" />
+        <CloverPicture src={url} crossOrigin="anonymous" alt="" onError={() => markThumbFailed(key)} className="size-full object-cover" />
       ) : (
         <div className="flex size-full flex-col items-center justify-center gap-1.5 p-3 text-center text-ink">
           <ImageIcon className="size-6" strokeWidth={1.6} />

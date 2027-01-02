@@ -73,6 +73,7 @@ import { initFeedbackService, recordPassiveFailure, recordUsageFeature, recordUs
 import { onTrainingJobEnded } from './services/training/run'
 import { armUpdateHealth, installPendingAtStart, startUpdater, stopUpdater, updaterSummary } from './update'
 import { downloadCustomModel, getCatalog, listDownloads } from './services/models'
+import { resolveSourcePolicy } from './lib/localPath'
 import { startRequestedEngineJob } from './services/engineJobStart'
 import { registerGalleryProtocol } from './services/gallery'
 import { createAppWindow, getWindow, openWindow } from './windows'
@@ -82,7 +83,7 @@ import { startGpuTelemetry } from './services/gpuTelemetry'
 
 function startJob(input: Record<string, unknown>) {
   // LoRA ids are resolved to files and image inputs validated, as for the HTTP path.
-  return startRequestedEngineJob(input)
+  return startRequestedEngineJob(input, { web: false })
 }
 
 const isDev = !app.isPackaged
@@ -124,7 +125,7 @@ if (smoke || screenshot) {
 async function runSmoke(): Promise<void> {
   const settings = getSettings()
   const started = Date.now()
-  const [env, catalog] = await Promise.all([scanEnvironment(settings), getCatalog(settings)])
+  const [env, catalog] = await Promise.all([scanEnvironment(settings), getCatalog(settings, false, resolveSourcePolicy(settings, false))])
   const updates = updaterSummary()
   console.log(
     JSON.stringify(
@@ -310,7 +311,7 @@ app
 
     if (scenario === 'model-catalog-fp16') {
       try {
-        const catalog = await getCatalog(getSettings(), true)
+        const catalog = await getCatalog(getSettings(), true, resolveSourcePolicy(getSettings(), false))
         const entries = catalog.models.filter((model) => model.id.includes('fp16-fixed'))
         console.log(
           JSON.stringify(
@@ -1274,7 +1275,7 @@ app
         const protocolReady = protocolCompatible(hello)
         const [instance] = await listInstances()
         if (!instance) throw new Error('.dev-data 里没有实例，先跑 --scenario=create')
-        const catalog = await getCatalog(getSettings(), true)
+        const catalog = await getCatalog(getSettings(), true, resolveSourcePolicy(getSettings(), false))
         const components = ['moss-sft-dit', 'qwen35-encoder', 'flux2-vae-small', 'moss-pipeline'].map((id) => ({
           id,
           state: catalog.models.find((m) => m.id === id)?.installState ?? 'absent',
@@ -1627,12 +1628,20 @@ exit 0
       }))
       const galleryPath = studio.gallery?.items?.[0]?.path
       const galleryFile = galleryPath
-        ? await fetch(`${backend.url}/api/gallery/file?path=${encodeURIComponent(galleryPath)}&token=${backend.token}`)
+        ? await fetch(`${backend.url}/api/gallery/file?path=${encodeURIComponent(galleryPath)}`, {
+            headers: { authorization: `Bearer ${backend.token}` },
+          })
             .then((res) => ({ status: res.status, type: res.headers.get('content-type') }))
             .catch(() => null)
         : null
+      const wsTicket = (await fetch(`${backend.url}/api/ws-ticket`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${backend.token}` },
+      })
+        .then((res) => res.json())
+        .catch(() => ({}))) as { ticket?: string }
       const hello = await new Promise<unknown>((resolve, reject) => {
-        const ws = new WebSocket(`${backend.url!.replace('http', 'ws')}/ws?token=${backend.token}`)
+        const ws = new WebSocket(`${backend.url!.replace('http', 'ws')}/ws?ticket=${encodeURIComponent(wsTicket.ticket ?? '')}`)
         const timer = setTimeout(() => {
           ws.close()
           reject(new Error('ws timeout'))

@@ -1,17 +1,17 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
-import { open, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, extname, join, relative, resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { lstat, open, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { protocol, shell } from 'electron'
 import type { GalleryDetail, GalleryGeneration, GalleryItem, GalleryPage, JobRecord, Settings } from '@shared/types'
 import { revealInFileManager } from '../lib/fileManager'
-import { isNetworkPath, pathLinksToNetwork } from '../lib/localPath'
+import { modelPathKey, resolveLocalPath, resolveLocalPathStatus, resolveLocalPathSyncStatus } from '../lib/localPath'
 import { isInside, paths } from '../lib/paths'
 import { getSettings } from './settings'
 import { listJobs } from './supervisor'
 import { getTrainingHost } from './trainingHosts'
 import { previewsDir } from './jobPreview'
-import { isProjectAssetPath, projectsRootDir } from './projects'
+import { isProjectAssetRealPath } from './projects'
 import {
   GALLERY_IMAGE_EXT as IMAGE_EXT,
   assertTrashable,
@@ -103,21 +103,15 @@ async function enrich(items: readonly GalleryItem[]): Promise<void> {
 }
 
 export async function galleryRoots(settings: Settings = getSettings()): Promise<string[]> {
-  const roots = new Set<string>()
-  roots.add(join(paths.root(), 'outputs'))
-  for (const dir of settings.galleryRoots) {
-    if (dir && existsSync(dir)) roots.add(resolve(dir))
-  }
+  const candidates = new Set<string>([join(paths.root(), 'outputs')])
+  for (const dir of settings.galleryRoots) if (dir) candidates.add(resolve(dir))
   try {
-    const ids = await readdir(paths.instances())
-    for (const id of ids) {
-      const dir = join(paths.instances(), id, 'outputs')
-      if (existsSync(dir)) roots.add(dir)
-    }
+    for (const id of await readdir(paths.instances())) candidates.add(join(paths.instances(), id, 'outputs'))
   } catch {
     // no instances yet
   }
-  return [...roots].filter((dir) => existsSync(dir))
+  const resolved = await Promise.all([...candidates].map((dir) => resolveLocalPath(dir)))
+  return [...new Set(resolved.filter((dir): dir is string => dir !== null))]
 }
 
 function idFor(path: string): string {
@@ -217,7 +211,10 @@ function readPngText(file: string): Record<string, string> {
 
 async function readJson(path: string): Promise<unknown> {
   try {
-    return JSON.parse(await readFile(path, 'utf8')) as unknown
+    const status = await resolveLocalPathStatus(path)
+    if (status.status !== 'ok') return undefined
+    if (modelPathKey(resolve(status.path)) !== modelPathKey(resolve(path))) return undefined
+    return JSON.parse(await readFile(status.path, 'utf8')) as unknown
   } catch {
     return undefined
   }
@@ -349,18 +346,21 @@ function a1111Generation(parsed: NonNullable<ReturnType<typeof parseA1111>>): Ga
  */
 export async function trashGalleryItem(file: string): Promise<{ trashed: string[] }> {
   const roots = await galleryRoots()
-  let real: string
-  try {
-    real = await realpath(file)
-  } catch {
-    throw new Error('找不到这张图片，可能已被移动或删除')
-  }
-  const realRoots = await Promise.all(roots.map((root) => realpath(root).catch(() => resolve(root))))
-  assertTrashable(real, realRoots)
+  const status = await resolveLocalPathStatus(file)
+  if (status.status === 'unsafe') throw new Error('文件不在画廊目录中（不能是网络位置或指向网络的链接）')
+  if (status.status !== 'ok') throw new Error('找不到这张图片，可能已被移动或删除')
+  const real = status.path
+  assertTrashable(real, roots)
   if (!(await stat(real)).isFile()) throw new Error('只能删除图片文件')
-  const sidecars = sidecarsToTrash(real, existsSync, (path) => {
+  const safeExists = (path: string): boolean => {
+    const status = resolveLocalPathSyncStatus(path)
+    return status.status === 'ok' && modelPathKey(resolve(status.path)) === modelPathKey(resolve(path))
+  }
+  const sidecars = sidecarsToTrash(real, safeExists, (path) => {
     try {
-      return JSON.parse(readFileSync(path, 'utf8')) as unknown
+      const sidecar = resolveLocalPathSyncStatus(path)
+      if (sidecar.status !== 'ok' || modelPathKey(resolve(sidecar.path)) !== modelPathKey(resolve(path))) return undefined
+      return JSON.parse(readFileSync(sidecar.path, 'utf8')) as unknown
     } catch {
       return undefined
     }
@@ -392,24 +392,32 @@ export async function recordJobOutputs(job: JobRecord): Promise<boolean> {
   const roots = await galleryRoots()
   for (const output of job.outputs) {
     if (!output.path || !IMAGE_EXT.has(extname(output.path).toLowerCase())) continue
-    // Only ever write next to images the gallery shows.
-    if (!roots.some((root) => isInside(root, output.path))) continue
-    const target = sidecarPath(output.path)
+    const outputStatus = await resolveLocalPathStatus(output.path)
+    if (outputStatus.status !== 'ok') continue
+    const realOutput = outputStatus.path
+    if (!roots.some((root) => isInside(root, realOutput))) continue
+    const target = sidecarPath(realOutput)
     try {
       let existing: Record<string, unknown> | null = null
-      if (existsSync(target)) {
+      const targetStatus = await resolveLocalPathStatus(target)
+      if (targetStatus.status === 'unsafe') continue
+      if (targetStatus.status === 'ok') {
+        if (modelPathKey(resolve(targetStatus.path)) !== modelPathKey(resolve(target))) continue
         // Never overwrite a file we cannot read as a sidecar (another tool's JSON, say).
         let parsed: unknown
         try {
-          parsed = JSON.parse(await readFile(target, 'utf8'))
+          parsed = JSON.parse(await readFile(targetStatus.path, 'utf8'))
         } catch {
           continue
         }
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
         existing = parsed as Record<string, unknown>
+      } else if (await lstat(target).catch(() => null)) {
+        continue
       }
       await writeFile(target, JSON.stringify(mergeSidecar(existing, sidecarRecord(job, output, name)), null, 2), 'utf8')
       sidecarCache.delete(resolve(output.path))
+      sidecarCache.delete(realOutput)
     } catch {
       // best effort: the image itself is the result
     }
@@ -424,9 +432,12 @@ export async function recordJobOutputs(job: JobRecord): Promise<boolean> {
  * file from elsewhere, and only picture files are served.
  */
 export async function readGalleryFile(file: string): Promise<{ base64: string; mime: string }> {
-  const real = await realpath(file).catch(() => null)
-  const roots = await Promise.all((await galleryRoots()).map((root) => realpath(root).catch(() => null)))
-  if (!real || !roots.some((root) => root && isInside(root, real))) throw new Error('文件不在画廊目录中')
+  const status = await resolveLocalPathStatus(file)
+  if (status.status === 'unsafe') throw new Error('文件不在画廊目录中（不能是网络位置或指向网络的链接）')
+  if (status.status !== 'ok') throw new Error('文件不存在或不在画廊目录中')
+  const real = status.path
+  const roots = await galleryRoots()
+  if (!roots.some((root) => isInside(root, real))) throw new Error('文件不在画廊目录中')
   const ext = extname(real).toLowerCase()
   if (!STUDIO_PICTURE_EXT.has(ext)) throw new Error('只能读取图片文件')
   const info = await stat(real)
@@ -450,31 +461,57 @@ const STUDIO_PICTURE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp'])
  * the resolved path, and callers read that path, so a link placed in either
  * folder (or swapped in after the check) cannot hand out a file from elsewhere.
  */
-export async function studioPicturePath(file: string): Promise<string | null> {
-  const mossBotEnabled = getSettings().mossBotEnabled === true
-  if (mossBotEnabled && (isNetworkPath(file) || (await pathLinksToNetwork(file)))) return null
-  let real: string
-  try {
-    real = await realpath(file)
-  } catch {
-    return null
-  }
+export async function studioPicturePath(file: string, options: { mossBot?: boolean } = {}): Promise<string | null> {
+  const mossBotEnabled = options.mossBot !== false && getSettings().mossBotEnabled === true
+  const real = await resolveLocalPath(file)
+  if (!real) return null
   if (!STUDIO_PICTURE_EXT.has(extname(real).toLowerCase())) return null
-  const previews = await realpath(previewsDir()).catch(() => null)
+  const previews = await resolveLocalPath(previewsDir())
   if (previews && isInside(previews, real) && real !== previews) return real
   // A training's pictures and its sample pictures (a remote run's are copied into the same folder).
-  const training = await realpath(paths.training()).catch(() => null)
+  const training = await resolveLocalPath(paths.training())
   if (training && isInside(training, real) && real !== training) return real
   // Pictures explicitly imported into Moss Bot's isolated asset folder (only while Moss Bot is enabled).
   if (mossBotEnabled) {
-    if (isNetworkPath(real)) return null
-    const mossBotAssets = await realpath(paths.mossBotAssets()).catch(() => null)
+    const mossBotAssets = await resolveLocalPath(paths.mossBotAssets())
     if (mossBotAssets && isInside(mossBotAssets, real) && real !== mossBotAssets) return real
   }
-  const projects = await realpath(projectsRootDir()).catch(() => null)
-  if (!projects || !isInside(projects, real)) return null
-  // Re-anchor on the lexical root so the id/assets shape is checked on the resolved path.
-  return isProjectAssetPath(join(projectsRootDir(), relative(projects, real))) ? real : null
+  return isProjectAssetRealPath(real) ? real : null
+}
+
+const STUDIO_READ_MAX_BYTES = 80 * 1024 * 1024
+
+export async function studioPicturePathForWeb(file: string): Promise<string | null> {
+  const real = await resolveLocalPath(file)
+  if (!real) return null
+  if (!STUDIO_PICTURE_EXT.has(extname(real).toLowerCase())) return null
+  const settings = getSettings()
+  const roots = await Promise.all((await galleryRoots(settings)).map((root) => resolveLocalPath(root)))
+  if (roots.some((root) => root && isInside(root, real))) return real
+  const shootCache = await resolveLocalPath(paths.shootAssetCache())
+  const styleSamples = await resolveLocalPath(paths.shootStyles())
+  const shootMirror = await resolveLocalPath(paths.shootMirror())
+  if (
+    (shootCache && isInside(shootCache, real)) ||
+    (styleSamples && isInside(styleSamples, real)) ||
+    (shootMirror && isInside(shootMirror, real))
+  )
+    return real
+  if (settings.homeBackground && resolve(settings.homeBackground) === real) return real
+  return studioPicturePath(real, { mossBot: false })
+}
+
+export async function readStudioPicture(file: string): Promise<{ base64: string; mime: string }> {
+  const status = await resolveLocalPathStatus(file)
+  if (status.status === 'unsafe') throw new Error('文件不在允许的图片目录中（不能是网络位置或指向网络的链接）')
+  if (status.status !== 'ok') throw new Error('图片文件不存在或不在允许的图片目录中')
+  const real = await studioPicturePathForWeb(file)
+  if (!real) throw new Error('文件不在允许的图片目录中')
+  const info = await stat(real)
+  if (info.size > STUDIO_READ_MAX_BYTES) throw new Error('图片超过 80 MB')
+  const ext = extname(real).toLowerCase()
+  const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
+  return { base64: (await readFile(real)).toString('base64'), mime }
 }
 
 export function registerGalleryProtocol(): void {

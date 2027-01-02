@@ -141,9 +141,15 @@ export function updateRequiredReason(update: ReadinessInput['update']): string |
   return update.minimumVersion ? `必须更新到 ${update.minimumVersion} 才能继续生成` : '必须更新后才能继续生成'
 }
 
+function isWebPage(): boolean {
+  return Boolean((globalThis as unknown as { clover?: { web?: boolean } }).clover?.web)
+}
+
 export function deriveReadiness(input: ReadinessInput): Readiness {
   const blockers: Blocker[] = []
-  const toModels = { label: '去下载', to: '/models' }
+  const web = isWebPage()
+  // Web can only view the library (downloads and relocation stay on the computer): say 查看模型, not 去下载.
+  const toModels = web ? { label: '查看模型', to: '/models' } : { label: '去下载', to: '/models' }
   const updateReason = updateRequiredReason(input.update)
   if (input.update && updateReason) {
     blockers.push({
@@ -165,7 +171,11 @@ export function deriveReadiness(input: ReadinessInput): Readiness {
         action: installedBundles(input.catalog).length ? undefined : toModels,
       })
     } else if (!input.bundle.bundle) {
-      blockers.push({ id: 'model-none', message: '还没有可用的模型', action: toModels })
+      blockers.push({
+        id: 'model-none',
+        message: web ? '还没有可用的模型；可先在电脑端模型页下载，或切换已有模型' : '还没有可用的模型',
+        action: toModels,
+      })
     } else if (!input.bundle.installed) {
       // The person's own file that moved is found again, not downloaded.
       const lost = lostFile(input.bundle.bundle, input.catalog.models)
@@ -174,9 +184,15 @@ export function deriveReadiness(input: ReadinessInput): Readiness {
           ? {
               id: 'model-file',
               message: lostFileText(input.bundle.bundle.name, lost),
-              action: { label: '重新找到…', to: `/models?bundle=${encodeURIComponent(input.bundle.bundle.id)}` },
+              action: web
+                ? { label: '查看模型', to: '/models' }
+                : { label: '重新找到…', to: `/models?bundle=${encodeURIComponent(input.bundle.bundle.id)}` },
             }
-          : { id: 'model-incomplete', message: `「${input.bundle.bundle.name}」还没有下载完`, action: toModels },
+          : {
+              id: 'model-incomplete',
+              message: `「${input.bundle.bundle.name}」还没有下载完`,
+              action: toModels,
+            },
       )
     }
   }
@@ -221,10 +237,24 @@ export function deriveReadiness(input: ReadinessInput): Readiness {
       })
     }
   } else if (!input.remote && !worker && input.engine && input.engine.state !== 'ready') {
+    // state is installation availability, not process warmth: once installed (state 'ready') a submission
+    // starts moss-server on demand (mossInfer.ensureEngine), so no run is blocked for an idle engine.
     const target = input.setupDone ? '/settings/devices' : '/setup'
     if (input.engine.installing) {
       const percent = Math.max(0, Math.min(100, Math.round(input.engine.installing.percent)))
-      blockers.push({ id: 'engine', message: `引擎正在安装 · ${percent}%`, action: { label: '查看', to: target } })
+      // Web shows the live progress (driven by mossInferDownload events); its settings page needs desktop-only
+      // engine RPCs, so no link there. Desktop keeps its 查看 shortcut.
+      blockers.push(
+        web
+          ? { id: 'engine', message: `引擎正在安装 · ${percent}%` }
+          : { id: 'engine', message: `引擎正在安装 · ${percent}%`, action: { label: '查看', to: target } },
+      )
+    } else if (web) {
+      // No engine at all is the only case a browser cannot fix: installing is a desktop-only operation.
+      blockers.push({
+        id: 'engine',
+        message: '这台电脑还没有安装推理引擎，请在电脑端安装 MossInfer；安装完成后这里会自动就绪',
+      })
     } else {
       blockers.push({ id: 'engine', message: '引擎未就绪', action: { label: input.setupDone ? '去设置' : '去准备', to: target } })
     }
