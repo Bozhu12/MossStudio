@@ -126,7 +126,7 @@ describe('usePictureRegions session isolation', () => {
     // Switching to the copy keeps the layout id, but changes the session.
     await harness.render(harness.makeProject({ sessionKey: 2 }))
     await act(async () => {
-      pending.resolve({ summary: 'a cat', regions: [{ caption: 'cat', bbox: [0, 0, 10, 10] }] } as GbcParseResult)
+      pending.resolve({ summary: 'a cat', regions: [{ caption: 'cat', bbox: { x: 0, y: 0, w: 10, h: 10 } }] } as GbcParseResult)
       await pending.promise
     })
     expect(harness.updateCanvas).not.toHaveBeenCalled()
@@ -167,7 +167,7 @@ describe('usePictureRegions session isolation', () => {
     })
     const created = harness.current.canvases.find((item) => item.id !== 'image-1')!
     await act(async () => {
-      pending.resolve({ summary: 'a cat', regions: [{ caption: 'cat', bbox: [0, 0, 10, 10] }] } as GbcParseResult)
+      pending.resolve({ summary: 'a cat', regions: [{ caption: 'cat', bbox: { x: 0, y: 0, w: 10, h: 10 } }] } as GbcParseResult)
       await pending.promise
     })
     expect(harness.updateCanvas).toHaveBeenCalledWith(created.id, expect.any(Function))
