@@ -5,6 +5,7 @@ import { Events } from '@shared/channels'
 import type { ControlAdapterEntry } from '@shared/types'
 import { codedError } from '../lib/codedError'
 import { emit } from '../lib/events'
+import { resolveLocalPathSyncStatus, type SourcePolicy } from '../lib/localPath'
 import { paths } from '../lib/paths'
 import { sharedControlAdapters } from './modelSources'
 
@@ -41,9 +42,11 @@ function registeredControlAdapters(): ControlAdapterEntry[] {
   }
 }
 
-export function listControlAdapters(): ControlAdapterEntry[] {
+export function listControlAdapters(policy?: SourcePolicy): ControlAdapterEntry[] {
   const registered = registeredControlAdapters()
-  return [...registered, ...sharedControlAdapters().filter((entry) => !registered.some((item) => item.path === entry.path))]
+  const all = [...registered, ...sharedControlAdapters().filter((entry) => !registered.some((item) => item.path === entry.path))]
+  if (!policy) return all
+  return all.filter((entry) => resolveLocalPathSyncStatus(entry.path, policy).status === 'ok')
 }
 
 function writeRegistry(entries: ControlAdapterEntry[]): void {

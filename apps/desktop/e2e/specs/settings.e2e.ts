@@ -165,7 +165,7 @@ describe('settings', () => {
     const page = await app.open({ route: '/settings/features', theme: 'light' })
     expect(await page.getByRole('heading', { name: '局域网访问' }).count()).toBe(0)
     await page.getByRole('switch', { name: '局域网访问' }).click()
-    await expect.poll(() => page.getByText('http://192.168.1.20:7860/?token=fixture').isVisible()).toBe(true)
+    await expect.poll(() => page.getByText('http://192.168.1.20:7860/#token=fixture').isVisible()).toBe(true)
     await app.screenshot('settings-features-lan-light')
   })
 

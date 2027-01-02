@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectCanvas } from '@shared/types'
@@ -146,6 +146,31 @@ describe('saveProject', () => {
     expect(third.page).toBe(7)
   })
 
+  it('refuses to overwrite a newer copy when expectedUpdatedAt does not match, and bumps updatedAt on success', () => {
+    const first = saveProject({ name: 'One', canvases: [canvas()] })
+    const disk = readFileSync(join(projectsRoot(), first.id, 'project.json'), 'utf8')
+    expect(() => saveProject({ id: first.id, name: 'Stale', canvases: [], expectedUpdatedAt: '2026-02-01T00:00:00.000Z' })).toThrow(
+      /项目已在其他窗口被修改/,
+    )
+    expect(readFileSync(join(projectsRoot(), first.id, 'project.json'), 'utf8')).toBe(disk)
+    expect(() => saveProject({ id: 'missing-id', name: 'Deleted', canvases: [], expectedUpdatedAt: first.updatedAt })).toThrow(
+      /项目已被删除/,
+    )
+    // Same clock instant as the previous save still advances updatedAt so the next expected version changes.
+    const second = saveProject({ id: first.id, name: 'Two', canvases: [canvas()], expectedUpdatedAt: first.updatedAt })
+    expect(second.updatedAt > first.updatedAt).toBe(true)
+    const third = saveProject({ id: first.id, name: 'Three', canvases: [canvas()], expectedUpdatedAt: second.updatedAt })
+    expect(third.updatedAt > second.updatedAt).toBe(true)
+    expect(() => saveProject({ id: first.id, name: 'Again', canvases: [canvas()], expectedUpdatedAt: first.updatedAt })).toThrow(
+      /项目已在其他窗口被修改/,
+    )
+  })
+
+  it('keeps the old no-version save path working for internal callers', () => {
+    const first = saveProject({ name: 'One', canvases: [canvas()] })
+    expect(saveProject({ id: first.id, name: 'Two', canvases: [canvas()] }).name).toBe('Two')
+  })
+
   it('an id that does not exist on disk creates a fresh project instead of trusting the input id', () => {
     const saved = saveProject({ id: 'project-made-up', name: 'x', canvases: [] })
     expect(saved.id).not.toBe('project-made-up')
@@ -165,6 +190,63 @@ describe('saveProject', () => {
     const asset = saved.canvases[0]!.backgroundPath!
     expect(asset).toBe(join(projectsRoot(), saved.id, 'assets', '______evil_id-bg.png'))
     expect(readFileSync(asset, 'utf8')).toBe('bg')
+  })
+
+  it('copies project assets and remaps picture/mask paths when saving a copy', () => {
+    const source = saveProject({ name: 'Original', canvases: [] })
+    const assets = join(projectsRoot(), source.id, 'assets')
+    mkdirSync(assets, { recursive: true })
+    const image = join(assets, 'hash-image.png')
+    const mask = join(assets, 'hash-mask.png')
+    writeFileSync(image, 'image-bytes')
+    writeFileSync(mask, 'mask-bytes')
+    const copied = saveProject({
+      name: 'Original 副本',
+      copyAssetsFrom: source.id,
+      canvases: [
+        canvas({
+          id: 'image-1',
+          kind: 'image',
+          imagePath: image,
+          inputs: { mask: { path: mask } },
+        }),
+      ],
+    })
+    expect(copied.id).not.toBe(source.id)
+    const copiedImage = copied.canvases[0]!.imagePath!
+    const copiedMask = copied.canvases[0]!.inputs!.mask!.path
+    expect(copiedImage).toBe(join(projectsRoot(), copied.id, 'assets', 'hash-image.png'))
+    expect(copiedMask).toBe(join(projectsRoot(), copied.id, 'assets', 'hash-mask.png'))
+    expect(readFileSync(copiedImage, 'utf8')).toBe('image-bytes')
+    expect(readFileSync(copiedMask, 'utf8')).toBe('mask-bytes')
+    // Saving the copy again keeps its own remapped paths (never writes the source project's paths back).
+    const savedAgain = saveProject({ id: copied.id, name: 'Original 副本', canvases: copied.canvases, expectedUpdatedAt: copied.updatedAt })
+    expect(JSON.stringify(savedAgain.canvases)).not.toContain(source.id)
+    expect(readFileSync(savedAgain.canvases[0]!.imagePath!, 'utf8')).toBe('image-bytes')
+    expect(readFileSync(savedAgain.canvases[0]!.inputs!.mask!.path, 'utf8')).toBe('mask-bytes')
+    // Deleting the original must not break the copy's pictures.
+    deleteProject(source.id)
+    expect(existsSync(copiedImage)).toBe(true)
+    // copyAssetsFrom is only for a brand-new project and errors when the source vanished.
+    expect(() => saveProject({ id: copied.id, name: 'x', canvases: [], copyAssetsFrom: source.id })).toThrow(/只能用于新建副本/)
+    expect(() => saveProject({ name: 'x', canvases: [], copyAssetsFrom: source.id })).toThrow(/原项目不存在/)
+  })
+
+  it('fails a copy when a referenced source asset is missing instead of reporting success', () => {
+    const source = saveProject({ name: 'Original', canvases: [] })
+    const missing = join(projectsRoot(), source.id, 'assets', 'gone.png')
+    expect(() =>
+      saveProject({
+        name: 'Original 副本',
+        copyAssetsFrom: source.id,
+        canvases: [canvas({ id: 'image-1', kind: 'image', imagePath: missing })],
+      }),
+    ).toThrow(/缺少素材/)
+  })
+
+  it('refuses a network background path instead of saving or copying through it', () => {
+    const network = ['', '', 'attacker', 'share', 'bg.png'].join('/')
+    expect(() => saveProject({ name: 'x', canvases: [canvas({ backgroundPath: network })] })).toThrow(/不能是网络位置/)
   })
 
   it('keeps a background path that does not exist as-is', () => {
@@ -254,5 +336,59 @@ describe('project ids cannot escape the projects folder', () => {
     expect(getProject(project.id)?.name).toBe('ok')
     deleteProject(project.id)
     expect(getProject(project.id)).toBeNull()
+  })
+})
+
+describe('project folders redirected by a link or junction', () => {
+  it('refuses to write assets or delete through an assets folder pointing outside', () => {
+    const saved = saveProject({ name: 'x', canvases: [] })
+    const assets = join(projectsRoot(), saved.id, 'assets')
+    const outside = join(dataRoot(), 'outside-assets')
+    mkdirSync(outside, { recursive: true })
+    rmSync(assets, { recursive: true, force: true })
+    symlinkSync(outside, assets, process.platform === 'win32' ? 'junction' : 'dir')
+    expect(() =>
+      saveProject({
+        id: saved.id,
+        name: 'y',
+        expectedUpdatedAt: saved.updatedAt,
+        canvases: [canvas({ backgroundPath: fixtureFile('bg.png', 'bg') })],
+      }),
+    ).toThrow(/项目目录不安全/)
+    expect(readdirSync(outside)).toEqual([])
+    expect(() => deleteProject(saved.id)).toThrow(/项目目录不安全/)
+    expect(existsSync(outside)).toBe(true)
+  })
+
+  it('refuses to use a projects root redirected outside the data root', () => {
+    const outside = join(dataRoot(), 'outside-projects')
+    mkdirSync(projectsRoot(), { recursive: true })
+    mkdirSync(outside, { recursive: true })
+    rmSync(projectsRoot(), { recursive: true, force: true })
+    symlinkSync(outside, projectsRoot(), process.platform === 'win32' ? 'junction' : 'dir')
+    expect(() => saveProject({ name: 'x', canvases: [] })).toThrow(/项目目录不安全/)
+    expect(listProjects()).toEqual([])
+    expect(readdirSync(outside)).toEqual([])
+  })
+
+  it('refuses a project.json.tmp link that redirects the write outside', () => {
+    const saved = saveProject({ name: 'x', canvases: [] })
+    const outside = join(dataRoot(), 'outside-secret.txt')
+    writeFileSync(outside, 'keep-me')
+    symlinkSync(outside, join(projectsRoot(), saved.id, 'project.json.tmp'))
+    expect(() => saveProject({ id: saved.id, name: 'y', canvases: [], expectedUpdatedAt: saved.updatedAt })).toThrow(/项目目录不安全/)
+    expect(readFileSync(outside, 'utf8')).toBe('keep-me')
+  })
+
+  it('refuses to read or delete a project folder redirected outside the projects root', () => {
+    const elsewhere = join(dataRoot(), 'elsewhere-project')
+    mkdirSync(join(elsewhere, 'assets'), { recursive: true })
+    writeFileSync(join(elsewhere, 'project.json'), JSON.stringify({ schemaVersion: 3, id: 'linked', name: 'Linked', canvases: [] }))
+    mkdirSync(projectsRoot(), { recursive: true })
+    symlinkSync(elsewhere, join(projectsRoot(), 'linked'), process.platform === 'win32' ? 'junction' : 'dir')
+    expect(getProject('linked')).toBeNull()
+    expect(listProjects()).toEqual([])
+    expect(() => deleteProject('linked')).toThrow(/项目目录不安全/)
+    expect(existsSync(join(elsewhere, 'project.json'))).toBe(true)
   })
 })

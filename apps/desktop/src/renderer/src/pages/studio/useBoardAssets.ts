@@ -31,11 +31,14 @@ function message(error: unknown): string {
  * masks. Both need the project to exist on disk, so an unsaved one is saved first.
  */
 export function useBoardAssets(options: {
-  project: Pick<StudioProject, 'projectId' | 'saveNow' | 'canvasesRef' | 'setCanvases' | 'select' | 'updateCanvas'>
+  project: Pick<
+    StudioProject,
+    'projectId' | 'sessionRef' | 'copyingRef' | 'saveNow' | 'canvasesRef' | 'setCanvases' | 'select' | 'updateCanvas'
+  >
   notify: (text: string, tone?: 'error' | 'info' | 'success') => void
 }): {
   importImages: (files: File[], at: { x: number; y: number }) => Promise<ProjectCanvas[]>
-  saveMask: (canvasId: string, png: Uint8Array | null) => Promise<void>
+  saveMask: (canvasId: string, png: Uint8Array | null, boundSession?: number) => Promise<void>
 } {
   const live = useRef(options)
   live.current = options
@@ -49,7 +52,11 @@ export function useBoardAssets(options: {
 
   const importImages = useCallback(
     async (files: File[], at: { x: number; y: number }): Promise<ProjectCanvas[]> => {
+      if (live.current.project.copyingRef.current) return []
+      const session = live.current.project.sessionRef.current
+      const sameSession = (): boolean => live.current.project.sessionRef.current === session && !live.current.project.copyingRef.current
       const id = await projectId()
+      if (!sameSession()) return []
       if (!id) {
         live.current.notify('项目还没保存好，图片暂时放不进来', 'error')
         return []
@@ -59,14 +66,18 @@ export function useBoardAssets(options: {
       for (const file of files) {
         try {
           const path = pathOf(file)
-          const payload = path
-            ? { projectId: id, path }
-            : { projectId: id, bytes: new Uint8Array(await file.arrayBuffer()), name: file.name || 'pasted.png' }
-          pictures.push(await call<ImportedPicture>(Ipc.studioImportImage, payload))
+          const bytes = path ? null : new Uint8Array(await file.arrayBuffer())
+          if (!sameSession()) return []
+          const payload = path ? { projectId: id, path } : { projectId: id, bytes: bytes!, name: file.name || 'pasted.png' }
+          const imported = await call<ImportedPicture>(Ipc.studioImportImage, payload)
+          if (!sameSession()) return []
+          pictures.push(imported)
         } catch (error) {
+          if (!sameSession()) return []
           failed.push(`${file.name || '粘贴的图片'}：${message(error)}`)
         }
       }
+      if (!sameSession()) return []
       if (failed.length) live.current.notify(`有 ${failed.length} 张图片没有放进来。${failed[0]}`, 'error')
       if (!pictures.length) return []
       const { project } = live.current
@@ -84,8 +95,12 @@ export function useBoardAssets(options: {
   )
 
   const saveMask = useCallback(
-    async (canvasId: string, png: Uint8Array | null): Promise<void> => {
+    async (canvasId: string, png: Uint8Array | null, boundSession?: number): Promise<void> => {
       const { project } = live.current
+      if (project.copyingRef.current) return
+      const session = boundSession ?? project.sessionRef.current
+      const sameSession = (): boolean => live.current.project.sessionRef.current === session && !live.current.project.copyingRef.current
+      if (!sameSession()) return
       const clear = (): void =>
         project.updateCanvas(canvasId, (canvas) => {
           if (!canvas.inputs?.mask) return canvas
@@ -99,6 +114,7 @@ export function useBoardAssets(options: {
       // A mask belongs to a start picture; without one it is never written.
       if (!project.canvasesRef.current.find((canvas) => canvas.id === canvasId)?.inputs?.init) return
       const id = await projectId()
+      if (!sameSession()) return
       if (!id) {
         live.current.notify('项目还没保存好，遮罩暂时存不下来', 'error')
         return
@@ -107,10 +123,12 @@ export function useBoardAssets(options: {
       // one prunes it once neither the board nor the undo history holds it any more.
       try {
         const saved = await call<{ path: string }>(Ipc.studioSaveMask, { projectId: id, canvasId, png })
+        if (!sameSession()) return
         project.updateCanvas(canvasId, (canvas) =>
           canvas.inputs?.init ? { ...canvas, inputs: { ...canvas.inputs, mask: { path: saved.path } } } : canvas,
         )
       } catch (error) {
+        if (!sameSession()) return
         live.current.notify(`遮罩没有保存成功：${message(error)}`, 'error')
       }
     },

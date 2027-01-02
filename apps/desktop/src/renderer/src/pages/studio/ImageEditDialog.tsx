@@ -5,7 +5,7 @@ import { Field, Select, Textarea } from '../../components/form'
 import { Button, Modal } from '../../components/ui'
 import { Notice } from '../../components/common/Notice'
 import { call } from '../../lib/api'
-import { cloverUrl } from '../../lib/clover'
+import { CloverImage } from '../../components/common/CloverImage'
 import { dimensions } from '../../lib/format'
 import { createImageCanvas } from './canvases'
 import type { StudioProject } from './useStudioProject'
@@ -71,9 +71,9 @@ export function ImageEditDialog({ path, project, onClose }: { path: string; proj
     >
       <div className="grid gap-3">
         <figure className="flex items-center gap-3">
-          <img
+          <CloverImage
             className="size-20 rounded-md object-contain"
-            src={cloverUrl(path)}
+            path={path}
             alt="即将上传的源图"
             onLoad={({ currentTarget: img }) => setSize(dimensions(img.naturalWidth, img.naturalHeight))}
             onError={() => setError('无法预览源图，请重新选择图片')}

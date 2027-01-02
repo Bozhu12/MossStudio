@@ -7,6 +7,8 @@ declare global {
       on(channel: string, callback: (data: unknown) => void): () => void
       platform: string
       version: string
+      web?: boolean
+      pictureUrl?: (file: string, seq?: number) => Promise<string>
       acrylic: boolean
       windowKind: 'launcher' | 'creator' | 'terminal' | 'devices'
       channel: string

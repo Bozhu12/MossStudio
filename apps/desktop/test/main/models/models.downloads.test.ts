@@ -31,6 +31,7 @@ let models: Models
 let settings: Settings
 let hf: FakeHf
 let events: DownloadTask[]
+let catalogEvents: Array<{ reason?: string; id?: string }>
 const modelsRoot = (): string => join(dataRoot(), 'models')
 const releaseDir = (): string => join(dataRoot(), 'release')
 
@@ -84,8 +85,10 @@ beforeEach(async () => {
   models = await import('@main/services/models')
   const { onEmit } = await import('@main/lib/events')
   events = []
+  catalogEvents = []
   onEmit((channel, payload) => {
     if (channel === Events.download) events.push(payload as DownloadTask)
+    if (channel === Events.modelsChanged) catalogEvents.push(payload as { reason?: string; id?: string })
   })
   settings = testSettings(DEFAULT_SETTINGS, { modelsRoot: modelsRoot(), hfEndpoint: `${hf.base}/` })
 })
@@ -142,6 +145,8 @@ describe('model downloads', () => {
     expect(states[0]).toBe('queued')
     expect(states.at(-1)).toBe('done')
     expect(states).toContain('running')
+    // The web event allowlist drops download events, so a finished download must also announce modelsChanged.
+    expect(catalogEvents).toContainEqual(expect.objectContaining({ reason: 'download', id: task.id }))
   })
 
   it('returns the existing task while a download is active', async () => {

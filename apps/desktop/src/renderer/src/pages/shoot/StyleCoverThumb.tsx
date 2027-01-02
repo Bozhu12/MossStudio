@@ -1,6 +1,7 @@
 import { Image as ImageIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { ShootAssetIndexItem } from '@shared/types'
+import { CloverPicture } from '../../components/common/CloverImage'
 import { styleSampleThumbSrc, type StyleSampleView } from './styleSamples'
 import { useShootStore } from './shootStore'
 
@@ -84,7 +85,7 @@ export function StyleCoverThumb({
 
   const inner =
     src && showImage ? (
-      <img
+      <CloverPicture
         src={src}
         crossOrigin="anonymous"
         alt={`${label}画风封面样片`}

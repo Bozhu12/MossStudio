@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { z } from 'zod'
-import { basename, extname, join } from 'node:path'
+import { basename, dirname, extname, join, resolve as resolvePath } from 'node:path'
 import type {
   AdapterEntry,
   ControlAdapterEntry,
@@ -18,7 +18,14 @@ import type {
 import { SHARED_MODEL_PREFIX } from '@shared/sharedModels'
 import { importProblemText, recognize } from '@shared/modelImport'
 import { writeFileAtomic } from '../lib/atomicWrite'
-import { isNetworkPath, modelPathKey } from '../lib/localPath'
+import {
+  DENY_SOURCE_POLICY,
+  isNetworkPath,
+  modelPathKey,
+  resolveLocalPathStatus,
+  resolveSourcePolicy,
+  type SourcePolicy,
+} from '../lib/localPath'
 import { isInside, paths } from '../lib/paths'
 import { withEngineRequests, type EngineRequest } from '../lib/probeEngine'
 import { localServerPath } from './engineInstalls'
@@ -158,9 +165,9 @@ function pushIssueDetail(status: ModelSourceStatus, detail: ModelSourceIssue): v
 }
 
 /** A cached answer for an unchanged file, or null when the engine must be asked and is not there. Engine errors throw. */
-async function inspectWeight(file: ScannedModel, request: EngineRequest | null): Promise<Inspection | string | null> {
+async function inspectWeight(file: ScannedModel, request: EngineRequest | null, policy: SourcePolicy): Promise<Inspection | string | null> {
   if (file.layout === 'diffusers-folder') {
-    const folder = await diffusersFolderProblem(file.path)
+    const folder = await diffusersFolderProblem(file.path, policy)
     if (typeof folder === 'string') return importProblemText(folder, file.path)
     return { role: 'full', precision: folder.dtype ?? 'local' }
   }
@@ -193,14 +200,22 @@ export function engineReads(path: string): boolean {
  * Why a diffusers folder cannot be used as a whole model, or what it is: a
  * MOSS-Image `model_index.json`, not FP16, with its runtime configs.
  */
-export async function diffusersFolderProblem(path: string): Promise<ModelImportProblem | { dtype: string | null }> {
-  const dir = await inspectDiffusersFolder(path)
+export async function diffusersFolderProblem(
+  path: string,
+  policy: SourcePolicy = DENY_SOURCE_POLICY,
+): Promise<ModelImportProblem | { dtype: string | null }> {
+  const rootStatus = await resolveLocalPathStatus(path, policy)
+  if (rootStatus.status !== 'ok') return 'folder-incomplete'
+  const root = rootStatus.path
+  const dir = await inspectDiffusersFolder(root, policy)
   if (!dir) return 'folder-incomplete'
   try {
-    const index = JSON.parse(await readFile(join(path, 'model_index.json'), 'utf8')) as { _class_name?: unknown }
+    const indexStatus = await resolveLocalPathStatus(join(root, 'model_index.json'), policy)
+    if (indexStatus.status !== 'ok' || indexStatus.path === root || !isInside(root, indexStatus.path)) return 'folder-incomplete'
+    const index = JSON.parse(await readFile(indexStatus.path, 'utf8')) as { _class_name?: unknown }
     if (typeof index._class_name !== 'string' || !/moss.?image/i.test(index._class_name)) return 'not-moss'
     if (dir.dtype === 'fp16') return 'fp16'
-    if (!(await legacyModelReady(path))) return 'folder-incomplete'
+    if (!(await legacyModelReady(root, policy))) return 'folder-incomplete'
     return { dtype: dir.dtype }
   } catch {
     return 'folder-incomplete'
@@ -253,6 +268,7 @@ export async function restoreModelSources(settings: Settings): Promise<boolean> 
 }
 
 async function scanSources(settings: Settings, generation: number, changed: boolean): Promise<void> {
+  const policy = resolveSourcePolicy(settings, false)
   const sources = settings.modelSources ?? []
   const [writable, { server, key: engineKey }] = await Promise.all([managedRoots(settings), sharedEngine()])
   const unchanged = new Map<string, ModelSourceStatus>()
@@ -312,7 +328,7 @@ async function scanSources(settings: Settings, generation: number, changed: bool
       try {
         let scan = scans.get(root)
         if (!scan) {
-          scan = await scanModelDirectory(root, { shared: { exclude } })
+          scan = await scanModelDirectory(root, { shared: { exclude }, policy })
           scans.set(root, scan)
         }
         const role = resolved.roles.get(root)
@@ -356,7 +372,7 @@ async function scanSources(settings: Settings, generation: number, changed: bool
         if (generation !== scanGeneration) return
         if (!results.has(id)) {
           try {
-            results.set(id, await inspectWeight(file, request))
+            results.set(id, await inspectWeight(file, request, policy))
           } catch (error) {
             // Left 待检查 so the next 自动扫描 asks again; the reason shows on the source.
             results.set(id, null)
@@ -565,10 +581,22 @@ export async function addModelSource(
   if (isTooBroadModelFolder(actual)) throw new Error('请选择具体的模型目录，不要选整个磁盘或用户主目录')
   const sourceKind = kind ?? (await guessModelSourceKind(actual))
   const existing = getSettings().modelSources ?? []
-  const source = { id: id ?? randomUUID(), kind: sourceKind, path: actual }
+  const previous = id ? existing.find((entry) => entry.id === id) : undefined
+  const source: ModelSource = {
+    id: id ?? randomUUID(),
+    kind: sourceKind,
+    path: actual,
+    ...(picked || previous?.desktopAuthorized ? { desktopAuthorized: true } : {}),
+  }
   if (id && !existing.some((entry) => entry.id === id)) throw new Error('找不到要更换的共享目录')
-  if (existing.some((entry) => entry.id !== id && modelPathKey(entry.path) === modelPathKey(actual))) {
+  const duplicate = existing.find((entry) => entry.id !== id && modelPathKey(entry.path) === modelPathKey(actual))
+  if (duplicate) {
     if (id) throw new Error('这个位置已经接入')
+    // Picking the same network folder again in the folder dialog re-authorizes the old record.
+    if (picked && duplicate.desktopAuthorized !== true) {
+      const modelSources = existing.map((entry) => (entry.id === duplicate.id ? { ...entry, desktopAuthorized: true } : entry))
+      return updateSettings({ modelSources })
+    }
     return getSettings()
   }
   const modelSources = id ? existing.map((entry) => (entry.id === id ? source : entry)) : [...existing, source]
@@ -578,40 +606,56 @@ export async function addModelSource(
   return updateSettings({ modelSources })
 }
 
+/**
+ * A folder or file picked in the desktop folder dialog that lives on the network:
+ * persist the minimal desktop authorization for its folder so later scans, refreshes
+ * and job submission resolve it through the same source policy. Local paths do nothing.
+ */
+export async function authorizePickedNetworkPath(pickedPath: string): Promise<boolean> {
+  const actual = await realpath(pickedPath).catch(() => resolvePath(pickedPath))
+  if (!isNetworkPath(actual)) return false
+  const info = await stat(actual).catch(() => null)
+  const folder = info?.isDirectory() ? actual : dirname(actual)
+  await addModelSource(folder, 'custom', undefined, { picked: true })
+  return true
+}
+
 export function removeModelSource(id: string): Settings {
   return updateSettings({ modelSources: (getSettings().modelSources ?? []).filter((source) => source.id !== id) })
 }
 
 type SharedWeightCheck = { path: string } | { problem: 'missing' | 'changed' }
 
-async function checkSharedWeight(id: string): Promise<SharedWeightCheck> {
+async function checkSharedWeight(id: string, policy: SourcePolicy = DENY_SOURCE_POLICY): Promise<SharedWeightCheck> {
   const entry = inventory.get(id)
   if (!entry) return { problem: 'missing' }
   const { file } = entry
   try {
-    // A path that now resolves elsewhere (a re-pointed link) is a different file than the one checked.
-    if (modelPathKey(await realpath(file.path)) !== modelPathKey(file.path)) return { problem: 'changed' }
+    const status = await resolveLocalPathStatus(file.path, policy)
+    if (status.status !== 'ok') return { problem: 'missing' }
+    const real = status.path
+    if (modelPathKey(real) !== modelPathKey(file.path)) return { problem: 'changed' }
     if (file.layout === 'diffusers-folder') {
-      const current = await inspectDiffusersFolder(file.path)
+      const current = await inspectDiffusersFolder(real, policy)
       if (!current) return { problem: 'missing' }
-      return current.size === file.size && current.mtimeMs === file.mtimeMs ? { path: file.path } : { problem: 'changed' }
+      return current.size === file.size && current.mtimeMs === file.mtimeMs ? { path: real } : { problem: 'changed' }
     }
-    const current = await stat(file.path)
-    return current.isFile() && current.size === file.size && current.mtimeMs === file.mtimeMs ? { path: file.path } : { problem: 'changed' }
+    const current = await stat(real)
+    return current.isFile() && current.size === file.size && current.mtimeMs === file.mtimeMs ? { path: real } : { problem: 'changed' }
   } catch {
     return { problem: 'missing' }
   }
 }
 
-/** The shared file or folder as it was checked, or null when it is gone or changed since. */
-export async function resolveSharedWeight(id: string): Promise<string | null> {
-  const check = await checkSharedWeight(id)
+/** The shared file or folder as it was checked, or null when it is gone, changed, or outside the policy. */
+export async function resolveSharedWeight(id: string, policy: SourcePolicy = DENY_SOURCE_POLICY): Promise<string | null> {
+  const check = await checkSharedWeight(id, policy)
   return 'path' in check ? check.path : null
 }
 
 /** Like `resolveSharedWeight`, but a job gets a message saying whether the file is gone or changed. */
-export async function requireSharedWeight(id: string, name: string): Promise<string> {
-  const check = await checkSharedWeight(id)
+export async function requireSharedWeight(id: string, name: string, policy: SourcePolicy = DENY_SOURCE_POLICY): Promise<string> {
+  const check = await checkSharedWeight(id, policy)
   if ('path' in check) return check.path
   throw new Error(
     check.problem === 'changed'

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -314,5 +314,15 @@ describe('mask cleanup', () => {
     expect([existsSync(painted), existsSync(over), existsSync(foreign)]).toEqual([true, true, true])
     // Once the history lets it go, the next save prunes it.
     expect(await assets.pruneProjectMasks({ id: 'project-1', canvases })).toEqual([resolve(painted)])
+  })
+
+  it('refuses to write pictures or masks into an assets folder redirected by a link outside', async () => {
+    const outside = join(pictures(), 'redirected-outside')
+    mkdirSync(outside, { recursive: true })
+    mkdirSync(join(dataRoot(), 'projects', 'project-2'), { recursive: true })
+    symlinkSync(outside, assetsDir('project-2'), process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(assets.importImageBytes('project-2', png(8, 8))).rejects.toThrow(/项目目录不安全/)
+    await expect(assets.saveMask('project-2', 'canvas-1', strokes[0]!)).rejects.toThrow(/项目目录不安全/)
+    expect(readdirSync(outside)).toEqual([])
   })
 })

@@ -17,7 +17,7 @@ import { isSharedModelId } from '@shared/sharedModels'
 import type { Catalog, ModelEntry, ModelImportFile, ModelImportState, Settings } from '@shared/types'
 import { codedError } from '../lib/codedError'
 import { emit } from '../lib/events'
-import { isNetworkPath, linksToNetwork, modelPathKey } from '../lib/localPath'
+import { isNetworkPath, linksToNetwork, modelPathKey, resolveSourcePolicy, type SourcePolicy } from '../lib/localPath'
 import { paths } from '../lib/paths'
 import { withEngineRequests, type EngineRequest } from '../lib/probeEngine'
 import { registerControlAdapter } from './controlAdapters'
@@ -26,7 +26,7 @@ import { deleteCombination, listCombinations, saveCombination } from './modelCom
 import { inspectDiffusersFolder, relocateImportedModel, removeImportedModel } from './modelImports'
 import { getCatalog, installBundle, invalidateCatalog, linkAdapterFile, registerScannedModels } from './models'
 import { scanModelDirectory } from './modelScan'
-import { addModelSource, diffusersFolderProblem } from './modelSources'
+import { addModelSource, authorizePickedNetworkPath, diffusersFolderProblem, refreshModelSources } from './modelSources'
 import { installationKind, isTooBroadModelFolder } from './modelSourcePaths'
 import { getSettings } from './settings'
 
@@ -122,6 +122,7 @@ async function expand(input: string, picked: boolean, hooks: ImportHooks): Promi
   if (isNetworkPath(path) && !picked) return [row(input, { kind: 'unusable', problem: 'network' })]
   if (info.isFile()) {
     if (!isModelFileName(path)) return [row(path, { kind: 'unusable', problem: 'not-model', sizeBytes: info.size })]
+    if (picked && (await authorizePickedNetworkPath(path))) await hooks.onSourceAdded?.(getSettings())
     return [{ file: { path, name: basename(path), sizeBytes: info.size, state: 'checking' }, mtimeMs: info.mtimeMs, folder: false }]
   }
   if (!info.isDirectory()) return [row(path, { kind: 'unusable', problem: 'unreadable' })]
@@ -132,10 +133,12 @@ async function expand(input: string, picked: boolean, hooks: ImportHooks): Promi
     await hooks.onSourceAdded?.(settings)
     return [row(path, { kind: 'source', app })]
   }
-  const folder = await inspectDiffusersFolder(path)
+  if (picked && (await authorizePickedNetworkPath(path))) await hooks.onSourceAdded?.(getSettings())
+  const policy: SourcePolicy = resolveSourcePolicy(getSettings(), false)
+  const folder = await inspectDiffusersFolder(path, policy)
   if (folder)
     return [{ file: { path, name: basename(path), sizeBytes: folder.size, state: 'checking' }, mtimeMs: folder.mtimeMs, folder: true }]
-  const scan = await scanModelDirectory(path)
+  const scan = await scanModelDirectory(path, { policy })
   const items = scan.candidates
     .filter((candidate) => candidate.layout === 'diffusers-folder' || isModelFileName(candidate.path))
     .map((candidate): Work => ({
@@ -185,7 +188,7 @@ async function checkAll(): Promise<boolean> {
   while (current && !stopping) {
     const todo = [...work.values()].filter((item) => item.file.state !== 'done')
     if (!todo.length) break
-    const catalog = await getCatalog(getSettings())
+    const catalog = await getCatalog(getSettings(), false, resolveSourcePolicy(getSettings(), false))
     for (const item of todo.filter((entry) => entry.folder)) {
       await useFolder(item, catalog)
       publish()
@@ -312,15 +315,15 @@ function offerInt8(file: ModelImportFile, catalog: Catalog): void {
 async function useFolder(item: Work, catalog: Catalog): Promise<void> {
   const { file } = item
   file.state = 'done'
-  const folder = await diffusersFolderProblem(file.path)
+  const settings = getSettings()
+  const folder = await diffusersFolderProblem(file.path, resolveSourcePolicy(settings, false))
   if (typeof folder === 'string') {
     Object.assign(file, { kind: 'unusable', problem: folder })
     if (folder === 'fp16') offerInt8(file, catalog)
     return
   }
-  const settings = getSettings()
   await registerScannedModels(settings, [{ path: file.path, role: 'full', layout: 'diffusers-folder' }])
-  const after = await getCatalog(settings, true)
+  const after = await getCatalog(settings, true, resolveSourcePolicy(settings, false))
   const served = after.bundles.filter(
     (bundle) =>
       !bundle.custom &&
@@ -339,7 +342,7 @@ const sameParts = (a: { dit: string; textEncoder: string; vae: string }, b: { di
 async function finish(): Promise<void> {
   if (!current) return
   const settings = getSettings()
-  const catalog = await getCatalog(settings, true)
+  const catalog = await getCatalog(settings, true, resolveSourcePolicy(settings, false))
   const assembly = assembleImport(parts, catalog.bundles, catalog.models)
   for (const step of assembly.steps) {
     if (step.kind === 'bundle') {
@@ -359,7 +362,7 @@ async function finish(): Promise<void> {
   current.choose = assembly.choose
   invalidateCatalog()
   // Single files load next to the 20 MB runtime config; when nothing else is missing it comes without asking.
-  const after = await getCatalog(settings, true)
+  const after = await getCatalog(settings, true, resolveSourcePolicy(settings, false))
   for (const { bundleId } of current.models) {
     const bundle = after.bundles.find((item) => item.id === bundleId)
     const missing = bundle
@@ -401,7 +404,7 @@ export async function relocateBundle(
   pick: (title: string, near: string | undefined) => Promise<string | null>,
 ): Promise<{ found: number }> {
   const settings = getSettings()
-  const catalog = await getCatalog(settings, true)
+  const catalog = await getCatalog(settings, true, resolveSourcePolicy(settings, false))
   const bundle = catalog.bundles.find((item) => item.id === bundleId)
   if (!bundle) throw codedError('E_NOT_FOUND', '这个模型已经不在了')
   // The picked file is checked like an imported one; without an engine nothing could tell a wrong file.
@@ -415,6 +418,12 @@ export async function relocateBundle(
     if (!lost) continue
     const path = await pick(`重新找到「${model?.name ?? SLOT_LABEL[slot]}」`, model?.localPath ? dirname(model.localPath) : undefined)
     if (!path) break
+    // The picker also allows a network place: persist the desktop authorization before inspecting/registering it.
+    if (await authorizePickedNetworkPath(path)) {
+      const authorized = getSettings()
+      emit(Events.settingsChanged, authorized)
+      await refreshModelSources(authorized, true)
+    }
     const recognition = await inspectOne(server, path)
     const role = SLOT_ROLE[slot] as 'dit' | 'text_encoder' | 'vae'
     if (recognition.kind !== role) {
@@ -457,7 +466,7 @@ export async function relocateBundle(
 /** 移除: drops the model's own files that are gone (the files stay wherever they are), and the combination when it is one. */
 export async function forgetBundle(bundleId: string): Promise<{ ok: true }> {
   const settings = getSettings()
-  const catalog = await getCatalog(settings, true)
+  const catalog = await getCatalog(settings, true, resolveSourcePolicy(settings, false))
   const bundle = catalog.bundles.find((item) => item.id === bundleId)
   if (!bundle) return { ok: true }
   for (const id of Object.values(bundle.components)) {

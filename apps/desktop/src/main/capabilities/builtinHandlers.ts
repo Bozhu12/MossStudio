@@ -11,6 +11,7 @@ import {
 } from '@shared/capabilities'
 import { writeFileAtomic } from '../lib/atomicWrite'
 import { paths } from '../lib/paths'
+import { resolveSourcePolicy } from '../lib/localPath'
 import type { ManagedHost, Settings } from '@shared/types'
 import { remoteEngineInfo } from '../services/engines'
 import { mergeLoraMeta } from '../services/loraProfiles'
@@ -192,9 +193,11 @@ export function createBuiltinMainHandlers(): Record<string, MainCapabilityHandle
     'library.assets.trash': typed<'library.assets.trash'>(({ path }) => trashGalleryItem(path)),
 
     // ---- models.catalog ----
-    'models.catalog.get': typed<'models.catalog.get'>(({ refresh }) => getCatalog(getSettings(), refresh === true)),
+    'models.catalog.get': typed<'models.catalog.get'>(({ refresh }) =>
+      getCatalog(getSettings(), refresh === true, resolveSourcePolicy(getSettings(), false)),
+    ),
     'models.catalog.installed': async () => {
-      const catalog = await getCatalog(getSettings())
+      const catalog = await getCatalog(getSettings(), false, resolveSourcePolicy(getSettings(), false))
       const installedModels = catalog.models.filter((model) => model.installed)
       const installedIds = new Set(installedModels.map((model) => model.id))
       const installedBundles = catalog.bundles.filter((bundle) => {
@@ -275,7 +278,11 @@ export function createBuiltinMainHandlers(): Record<string, MainCapabilityHandle
     'system.diagnostics.list': () => ({ diagnostics: listDiagnostics() }),
     'system.context.get': async (_args, { source }) => {
       const settings = getSettings()
-      const [catalog, jobs, engine] = await Promise.all([getCatalog(settings), listJobs(), engineReadiness()])
+      const [catalog, jobs, engine] = await Promise.all([
+        getCatalog(settings, false, resolveSourcePolicy(settings, false)),
+        listJobs(),
+        engineReadiness(),
+      ])
       const installedModels = catalog.models.filter((model) => model.installed)
       const installedIds = new Set(installedModels.map((model) => model.id))
       const installedBundles = catalog.bundles.filter((bundle) => {

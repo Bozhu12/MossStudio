@@ -32,6 +32,7 @@ Developer documentation for MossStudio: an Electron + React + TypeScript desktop
 | 快速出片: four-axis combinations, batch queue, asset sources and licences, safe mode | [reference/shoot.md](reference/shoot.md) |
 | 快速出片 remote asset index: file format, allowed hosts, caching and local preview server | [reference/shoot-asset-index.md](reference/shoot-asset-index.md) |
 | Accounts: email-code login, one project per person, the 管理 admin page, local SQLite storage | [reference/account.md](reference/account.md) |
+| The LAN web Studio: access code lifetime, what the browser may change, and its known risks | [reference/web-access.md](reference/web-access.md) |
 | Why the Studio is a node board, and what it refuses to be | [explanation/studio-design.md](explanation/studio-design.md) |
 | Engines and GPUs: CUDA packages, 兼容模式 (Vulkan), AMD 原生 (HIP), tiers, remote hosts, Worker hosts | [reference/engines.md](reference/engines.md) |
 | Models: catalog, bundles, component files, directories, LoRA and their trigger words | [reference/models.md](reference/models.md) |
