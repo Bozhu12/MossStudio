@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { lstat, open, readdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, extname, join, relative, resolve } from 'node:path'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { protocol, shell } from 'electron'
 import type { GalleryDetail, GalleryGeneration, GalleryItem, GalleryPage, JobRecord, Settings } from '@shared/types'
 import { revealInFileManager } from '../lib/fileManager'
